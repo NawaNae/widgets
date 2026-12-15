@@ -1,0 +1,398 @@
+/* ============================================================================
+ * TaiwanWeatherWidget — Semantic Token-Grouped Theme System
+ *
+ * Groups:
+ *   1. Surface Group   (--surface-*)
+ *   2. Border Group    (--border-*, --shell-shadow, --shell-sheen)
+ *   3. Text Group      (--text-primary, --text-secondary, --text-muted)
+ *   4. Accent Group    (--accent-primary, --accent-soft, --accent-rain, ...)
+ *   5. Typography Group(--font-display, --font-body, --font-mono, --fs-*)
+ *   6. Geometry Group  (--radius-shell, --radius-card, --radius-pill, --glass-*)
+ *
+ * Switching themes simply changes the root class (.theme-*), keeping every
+ * component clean, restrained, and WCAG-legible.
+ * ============================================================================ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+}
+
+#app {
+  width: 100%;
+  height: 100%;
+}
+
+/* Base Design Tokens (shared typography scale & semantic status colors) */
+.widget-root {
+  --font-scale: 1;
+  --glass-opacity: 0.78;
+  --glass-blur: 22px;
+  --glass-saturate: 165%;
+
+  /* Typography Group */
+  --font-display: 'Segoe UI Variable Display', 'SF Pro Display', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei UI', system-ui, sans-serif;
+  --font-body: 'Segoe UI Variable Text', 'SF Pro Text', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', ui-monospace, monospace;
+
+  --fs-hero: calc(2.9rem * var(--font-scale));
+  --fs-title: calc(0.95rem * var(--font-scale));
+  --fs-body: calc(0.84rem * var(--font-scale));
+  --fs-sub: calc(0.76rem * var(--font-scale));
+  --fs-caption: calc(0.7rem * var(--font-scale));
+  --fs-micro: calc(0.64rem * var(--font-scale));
+
+  /* Semantic Weather / Alert Status Tokens (restrained for legibility) */
+  --status-rain: #5ebeff;
+  --status-good: #34d399;
+  --status-moderate: #fbbf24;
+  --status-sensitive: #fb923c;
+  --status-unhealthy: #f87171;
+  --status-purple: #c084fc;
+
+  --alert-yellow-bg: rgba(250, 204, 21, 0.18);
+  --alert-yellow-fg: #fde047;
+  --alert-yellow-bd: rgba(250, 204, 21, 0.42);
+
+  --alert-orange-bg: rgba(251, 146, 60, 0.22);
+  --alert-orange-fg: #fdba74;
+  --alert-orange-bd: rgba(251, 146, 60, 0.48);
+
+  --alert-red-bg: rgba(248, 113, 113, 0.24);
+  --alert-red-fg: #fca5a5;
+  --alert-red-bd: rgba(248, 113, 113, 0.55);
+
+  --alert-info-bg: rgba(96, 165, 250, 0.2);
+  --alert-info-fg: #93c5fd;
+  --alert-info-bd: rgba(96, 165, 250, 0.42);
+
+  font-family: var(--font-body);
+  color: var(--text-primary);
+}
+
+/* ============================================================================
+ * THEME 1: Windows 11 Acrylic (Fluent Design System)
+ * ============================================================================ */
+.theme-win11-acrylic {
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI', 'Microsoft JhengHei UI', 'Noto Sans TC', system-ui, sans-serif;
+  --font-body: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft JhengHei UI', 'Noto Sans TC', system-ui, sans-serif;
+
+  --surface-shell: rgba(20, 26, 36, var(--glass-opacity));
+  --surface-card: rgba(255, 255, 255, 0.065);
+  --surface-elevated: rgba(22, 29, 40, 0.98);
+  --surface-hover: rgba(255, 255, 255, 0.11);
+  --surface-pill: rgba(255, 255, 255, 0.08);
+  --surface-active: rgba(96, 205, 255, 0.2);
+  --close-hover-bg: rgba(239, 68, 68, 0.24);
+  --close-hover-fg: #fca5a5;
+
+  --border-outer: rgba(255, 255, 255, 0.15);
+  --border-inner: rgba(255, 255, 255, 0.08);
+  --border-specular: rgba(255, 255, 255, 0.24);
+
+  --text-primary: #f4f7fb;
+  --text-secondary: rgba(232, 239, 248, 0.78);
+  --text-muted: rgba(204, 216, 232, 0.56);
+
+  --accent-primary: #60cdff;
+  --accent-contrast: #0b1924;
+  --accent-soft: rgba(96, 205, 255, 0.16);
+
+  --radius-shell: 14px;
+  --radius-card: 10px;
+  --radius-pill: 8px;
+  --glass-blur: 24px;
+  --glass-saturate: 160%;
+  --shell-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+  --shell-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 26%);
+  --text-shadow-hero: 0 1px 10px rgba(0, 0, 0, 0.22);
+}
+
+/* ============================================================================
+ * THEME 2: macOS Vibrancy (Apple HIG Frosted Glass)
+ * ============================================================================ */
+.theme-macos-vibrancy {
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang TC', 'Noto Sans TC', sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang TC', 'Noto Sans TC', sans-serif;
+
+  --surface-shell: rgba(26, 33, 49, var(--glass-opacity));
+  --surface-card: rgba(255, 255, 255, 0.085);
+  --surface-elevated: rgba(26, 33, 49, 0.98);
+  --surface-hover: rgba(255, 255, 255, 0.14);
+  --surface-pill: rgba(255, 255, 255, 0.11);
+  --surface-active: rgba(90, 200, 250, 0.24);
+  --close-hover-bg: rgba(239, 68, 68, 0.24);
+  --close-hover-fg: #fca5a5;
+
+  --border-outer: rgba(255, 255, 255, 0.22);
+  --border-inner: rgba(255, 255, 255, 0.11);
+  --border-specular: rgba(255, 255, 255, 0.34);
+
+  --text-primary: #ffffff;
+  --text-secondary: rgba(242, 246, 255, 0.8);
+  --text-muted: rgba(220, 230, 248, 0.58);
+
+  --accent-primary: #5ac8fa;
+  --accent-contrast: #081c2b;
+  --accent-soft: rgba(90, 200, 250, 0.18);
+
+  --radius-shell: 22px;
+  --radius-card: 14px;
+  --radius-pill: 999px;
+  --glass-blur: 28px;
+  --glass-saturate: 190%;
+  --shell-shadow: 0 16px 42px rgba(0, 0, 0, 0.45);
+  --shell-sheen: linear-gradient(155deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(0, 0, 0, 0.05) 100%);
+  --text-shadow-hero: 0 2px 14px rgba(0, 0, 0, 0.26);
+}
+
+/* ============================================================================
+ * THEME 3: Windows 7 Aero Glass (Classic Luminous Crystal Sheen)
+ * ============================================================================ */
+.theme-win7-aero {
+  --font-display: 'Segoe UI', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
+  --font-body: 'Segoe UI', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
+
+  --surface-shell: rgba(18, 46, 80, var(--glass-opacity));
+  --surface-card: rgba(235, 246, 255, 0.11);
+  --surface-elevated: rgba(17, 44, 76, 0.98);
+  --surface-hover: rgba(210, 238, 255, 0.19);
+  --surface-pill: rgba(255, 255, 255, 0.13);
+  --surface-active: rgba(140, 215, 255, 0.28);
+  --close-hover-bg: rgba(220, 38, 38, 0.72);
+  --close-hover-fg: #ffffff;
+
+  --border-outer: rgba(188, 230, 255, 0.52);
+  --border-inner: rgba(188, 230, 255, 0.22);
+  --border-specular: rgba(255, 255, 255, 0.62);
+
+  --text-primary: #ffffff;
+  --text-secondary: rgba(242, 250, 255, 0.92);
+  --text-muted: rgba(220, 239, 255, 0.8);
+
+  --accent-primary: #8cd7ff;
+  --accent-contrast: #08233d;
+  --accent-soft: rgba(140, 215, 255, 0.22);
+
+  --radius-shell: 12px;
+  --radius-card: 8px;
+  --radius-pill: 6px;
+  --glass-blur: 18px;
+  --glass-saturate: 155%;
+  --shell-shadow: 0 10px 30px rgba(4, 18, 36, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  --shell-sheen: linear-gradient(
+    132deg,
+    rgba(255, 255, 255, 0.32) 0%,
+    rgba(255, 255, 255, 0.11) 28%,
+    rgba(255, 255, 255, 0.02) 30%,
+    rgba(110, 190, 255, 0.08) 65%,
+    rgba(255, 255, 255, 0.12) 100%
+  );
+  --text-shadow-hero: 0 1px 4px rgba(0, 14, 34, 0.72);
+}
+
+/* ============================================================================
+ * THEME 4: Minimal Light (Crisp High-Contrast Monochrome Paper)
+ * ============================================================================ */
+.theme-minimal-light {
+  --surface-shell: rgba(250, 251, 252, max(var(--glass-opacity), 0.92));
+  --surface-card: rgba(15, 23, 42, 0.045);
+  --surface-elevated: #ffffff;
+  --surface-hover: rgba(15, 23, 42, 0.08);
+  --surface-pill: rgba(15, 23, 42, 0.06);
+  --surface-active: #18181b;
+  --close-hover-bg: rgba(220, 38, 38, 0.12);
+  --close-hover-fg: #b91c1c;
+
+  --border-outer: rgba(15, 23, 42, 0.13);
+  --border-inner: rgba(15, 23, 42, 0.08);
+  --border-specular: rgba(255, 255, 255, 0.9);
+
+  --text-primary: #111318;
+  --text-secondary: #3f4654;
+  --text-muted: #687080;
+
+  --accent-primary: #18181b;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(24, 24, 27, 0.09);
+
+  --status-rain: #0284c7;
+  --status-good: #059669;
+  --status-moderate: #b45309;
+  --status-sensitive: #c2410c;
+  --status-unhealthy: #dc2626;
+
+  --alert-yellow-bg: rgba(234, 179, 8, 0.14);
+  --alert-yellow-fg: #92400e;
+  --alert-yellow-bd: rgba(202, 138, 4, 0.38);
+
+  --alert-orange-bg: rgba(234, 88, 12, 0.13);
+  --alert-orange-fg: #9a3412;
+  --alert-orange-bd: rgba(234, 88, 12, 0.38);
+
+  --alert-red-bg: rgba(220, 38, 38, 0.13);
+  --alert-red-fg: #991b1b;
+  --alert-red-bd: rgba(220, 38, 38, 0.42);
+
+  --alert-info-bg: rgba(37, 99, 235, 0.1);
+  --alert-info-fg: #1d4ed8;
+  --alert-info-bd: rgba(37, 99, 235, 0.3);
+
+  --radius-shell: 16px;
+  --radius-card: 11px;
+  --radius-pill: 9px;
+  --glass-blur: 14px;
+  --glass-saturate: 110%;
+  --shell-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  --shell-sheen: none;
+  --text-shadow-hero: none;
+}
+
+/* ============================================================================
+ * THEME 5: Minimal Dark (High-Contrast OLED Matte Monochrome)
+ * ============================================================================ */
+.theme-minimal-dark {
+  --surface-shell: rgba(12, 13, 16, max(var(--glass-opacity), 0.92));
+  --surface-card: rgba(255, 255, 255, 0.055);
+  --surface-elevated: #14161b;
+  --surface-hover: rgba(255, 255, 255, 0.1);
+  --surface-pill: rgba(255, 255, 255, 0.075);
+  --surface-active: #f4f5f7;
+  --close-hover-bg: rgba(239, 68, 68, 0.24);
+  --close-hover-fg: #fca5a5;
+
+  --border-outer: rgba(255, 255, 255, 0.13);
+  --border-inner: rgba(255, 255, 255, 0.08);
+  --border-specular: rgba(255, 255, 255, 0.16);
+
+  --text-primary: #f6f7f9;
+  --text-secondary: #b7becb;
+  --text-muted: #7e8696;
+
+  --accent-primary: #f4f5f7;
+  --accent-contrast: #0c0d10;
+  --accent-soft: rgba(255, 255, 255, 0.12);
+
+  --radius-shell: 16px;
+  --radius-card: 11px;
+  --radius-pill: 9px;
+  --glass-blur: 14px;
+  --glass-saturate: 105%;
+  --shell-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+  --shell-sheen: none;
+  --text-shadow-hero: none;
+}
+
+/* ============================================================================
+ * Shared Semantic Utility Classes (Class-based Token Groups)
+ * ============================================================================ */
+.t-hero {
+  font-family: var(--font-display);
+  font-size: var(--fs-hero);
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  text-shadow: var(--text-shadow-hero);
+}
+
+.t-title {
+  font-family: var(--font-display);
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.t-body {
+  font-family: var(--font-body);
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.t-sub {
+  font-family: var(--font-body);
+  font-size: var(--fs-sub);
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.t-caption {
+  font-family: var(--font-body);
+  font-size: var(--fs-caption);
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
+.t-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.card-surface {
+  background: var(--surface-card);
+  border: 1px solid var(--border-inner);
+  border-radius: var(--radius-card);
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, transform 110ms ease, border-color 140ms ease;
+}
+
+.icon-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.icon-btn:active {
+  transform: scale(0.92);
+}
+
+.icon-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--border-specular);
+  color: var(--accent-primary);
+}
+
+/* Custom thin scrollbars */
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-outer) transparent;
+}
+.thin-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-outer);
+  border-radius: 999px;
+}
