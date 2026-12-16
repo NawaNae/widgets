@@ -1,6 +1,6 @@
 [package]
 name = "taiwan-weather-widget"
-version = "0.1.0"
+version = "0.2.0"
 description = "Lightweight cross-platform Taiwan township-level weather & AQI desktop widget"
 authors = ["TaiwanWeatherWidget"]
 edition = "2021"
@@ -27,9 +27,18 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 chrono = { version = "0.4", features = ["serde"] }
 quick-xml = "0.37"
 directories = "6"
+sha2 = "0.11"
+hex = "0.4"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_Graphics_Dwm"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }
 windows-version = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]

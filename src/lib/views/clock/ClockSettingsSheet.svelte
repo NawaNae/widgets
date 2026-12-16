@@ -56,10 +56,18 @@
           backdropMode: clockConfig.overrides.backdropMode ?? globalSettings.backdropMode,
           cornerStyle: clockConfig.overrides.cornerStyle ?? globalSettings.cornerStyle,
           glassOpacity: clockConfig.overrides.glassOpacity ?? globalSettings.glassOpacity,
+          glassBgColor: clockConfig.overrides.glassBgColor ?? globalSettings.glassBgColor ?? null,
+          accentPrimary: clockConfig.overrides.accentPrimary ?? globalSettings.accentPrimary ?? null,
+          accentSecondary:
+            clockConfig.overrides.accentSecondary ?? globalSettings.accentSecondary ?? null,
           glowColor: clockConfig.overrides.glowColor ?? globalSettings.glowColor,
           glowStrength: clockConfig.overrides.glowStrength ?? globalSettings.glowStrength,
           widgetScale: clockConfig.overrides.widgetScale ?? globalSettings.widgetScale,
           fontScale: clockConfig.overrides.fontScale ?? globalSettings.fontScale,
+          hoverFadeEnabled:
+            clockConfig.overrides.hoverFadeEnabled ?? globalSettings.hoverFadeEnabled,
+          hoverFadeOpacity:
+            clockConfig.overrides.hoverFadeOpacity ?? globalSettings.hoverFadeOpacity,
           alwaysOnTop: clockConfig.overrides.alwaysOnTop ?? globalSettings.alwaysOnTop,
         }
       : { ...clockConfig.overrides, enabled: false };
@@ -174,6 +182,76 @@
             <span class="st-sub">{st.subtitle}</span>
           </button>
         {/each}
+      </div>
+
+      <!-- 12/24 Hour & AM/PM Display (Universal across all clock styles) -->
+      <div class="group-label">時間制與 AM/PM</div>
+      <div class="settings-group card-surface">
+        <div class="seg-setting-row">
+          <div class="row-copy">
+            <span class="row-title">小時顯示制式</span>
+            <span class="row-sub">套用於電子鐘、純數字鐘與鬧鐘列表</span>
+          </div>
+          <div class="seg-pills">
+            <button
+              type="button"
+              class="seg-pill"
+              class:active={clockConfig.use24Hour}
+              onclick={() => onUpdateClock({ use24Hour: true })}
+            >
+              24 小時制
+            </button>
+            <button
+              type="button"
+              class="seg-pill"
+              class:active={!clockConfig.use24Hour}
+              onclick={() => onUpdateClock({ use24Hour: false })}
+            >
+              12 小時制
+            </button>
+          </div>
+        </div>
+
+        <label class="switch-row">
+          <div class="row-copy">
+            <span class="row-title">顯示 AM / PM 標記</span>
+            <span class="row-sub">於實體錶面、電子鐘與純數字鐘顯示上下午</span>
+          </div>
+          <span class="ios-switch" class:on={clockConfig.showAmPm}>
+            <input
+              type="checkbox"
+              checked={clockConfig.showAmPm}
+              onchange={(e) => onUpdateClock({ showAmPm: e.currentTarget.checked })}
+            />
+            <span class="thumb"></span>
+          </span>
+        </label>
+
+        {#if clockConfig.showAmPm}
+          <div class="seg-setting-row">
+            <div class="row-copy">
+              <span class="row-title">AM / PM 顯示樣式</span>
+            </div>
+            <div class="seg-pills">
+              <button
+                type="button"
+                class="seg-pill"
+                class:active={clockConfig.amPmStyle === 'en'}
+                onclick={() => onUpdateClock({ amPmStyle: 'en' })}
+              >
+                AM / PM
+              </button>
+              <button
+                type="button"
+                class="seg-pill"
+                class:active={clockConfig.amPmStyle === 'zh'}
+                onclick={() => onUpdateClock({ amPmStyle: 'zh' })}
+              >
+                上午 / 下午
+              </button>
+            </div>
+          </div>
+        {/if}
       </div>
 
       <!-- Quick Scene Presets -->
@@ -341,7 +419,7 @@
 
           <label class="switch-row">
             <div class="row-copy">
-              <span class="row-title">顯示秒數與 AM/PM</span>
+              <span class="row-title">顯示秒數</span>
             </div>
             <span class="ios-switch" class:on={clockConfig.showSeconds}>
               <input
@@ -376,7 +454,15 @@
               <button
                 type="button"
                 class="mini-pill"
-                onclick={() => onUpdateClock({ timeFormat: p.timeFormat, dateFormat: p.dateFormat, showDate: p.dateFormat !== '' })}
+                onclick={() =>
+                  onUpdateClock({
+                    timeFormat: p.timeFormat,
+                    dateFormat: p.dateFormat,
+                    showDate: p.dateFormat !== '',
+                    use24Hour: p.use24Hour,
+                    showAmPm: p.showAmPm,
+                    amPmStyle: p.amPmStyle,
+                  })}
               >
                 {p.label}
               </button>

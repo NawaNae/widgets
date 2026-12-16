@@ -13,19 +13,38 @@ export type ClockStyle =
   | 'digital-electronic'
   | 'digital-minimal';
 
+export type AlarmRepeatMode = 'once' | 'daily' | 'weekdays' | 'weekends' | 'custom';
+export type AmPmStyle = 'en' | 'zh';
+
+export interface UpdateSettings {
+  autoCheck: boolean;
+  checkIntervalHours: number;
+  autoUpdate: boolean;
+  includePrerelease: boolean;
+  githubRepo: string;
+  lastCheckedAt?: string | null;
+  skippedVersion?: string | null;
+}
+
 export interface GlobalSettings {
   theme: ThemeId;
   backdropMode: BackdropMode;
   cornerStyle: CornerStyle;
   glassOpacity: number;
+  glassBgColor?: string | null;
+  accentPrimary?: string | null;
+  accentSecondary?: string | null;
   glowColor: string;
   glowStrength: number;
   widgetScale: number;
   fontScale: number;
+  hoverFadeEnabled: boolean;
+  hoverFadeOpacity: number;
   alwaysOnTop: boolean;
   autostart: boolean;
   closeToTray: boolean;
   hideFromTaskbar: boolean;
+  update: UpdateSettings;
 }
 
 export interface AppearanceOverrides {
@@ -34,10 +53,15 @@ export interface AppearanceOverrides {
   backdropMode?: BackdropMode | null;
   cornerStyle?: CornerStyle | null;
   glassOpacity?: number | null;
+  glassBgColor?: string | null;
+  accentPrimary?: string | null;
+  accentSecondary?: string | null;
   glowColor?: string | null;
   glowStrength?: number | null;
   widgetScale?: number | null;
   fontScale?: number | null;
+  hoverFadeEnabled?: boolean | null;
+  hoverFadeOpacity?: number | null;
   alwaysOnTop?: boolean | null;
 }
 
@@ -46,10 +70,15 @@ export interface ResolvedAppearance {
   backdropMode: BackdropMode;
   cornerStyle: CornerStyle;
   glassOpacity: number;
+  glassBgColor: string | null;
+  accentPrimary: string | null;
+  accentSecondary: string | null;
   glowColor: string;
   glowStrength: number;
   widgetScale: number;
   fontScale: number;
+  hoverFadeEnabled: boolean;
+  hoverFadeOpacity: number;
   alwaysOnTop: boolean;
   hideFromTaskbar: boolean;
 }
@@ -60,6 +89,7 @@ export interface WeatherWidgetConfig {
   refreshMinutes: number;
   useLiveObs: boolean;
   showExtraMetrics: boolean;
+  showForecast: boolean;
   showHourlyChart: boolean;
   moenvApiKey: string;
   cwaApiKey: string;
@@ -73,8 +103,37 @@ export interface CalendarWidgetConfig {
   overrides: AppearanceOverrides;
 }
 
+export interface AlarmItem {
+  id: string;
+  label: string;
+  hour: number;
+  minute: number;
+  enabled: boolean;
+  repeatMode: AlarmRepeatMode;
+  /** 0 = Sun, 1 = Mon, ..., 6 = Sat */
+  customDays: number[];
+  skipTaiwanHolidays: boolean;
+  includeMakeupWorkdays: boolean;
+  snoozeMinutes: number;
+  soundEnabled: boolean;
+}
+
+export interface CountdownItem {
+  id: string;
+  label: string;
+  durationSecs: number;
+}
+
+export interface StopwatchItem {
+  id: string;
+  label: string;
+}
+
 export interface ClockWidgetConfig {
   style: ClockStyle;
+  use24Hour: boolean;
+  showAmPm: boolean;
+  amPmStyle: AmPmStyle;
   timeFormat: string;
   dateFormat: string;
   showSeconds: boolean;
@@ -99,6 +158,9 @@ export interface ClockWidgetConfig {
   shadowAngle: number;
   lockPosition: boolean;
   clickThrough: boolean;
+  alarms: AlarmItem[];
+  timers: CountdownItem[];
+  stopwatches: StopwatchItem[];
   overrides: AppearanceOverrides;
 }
 
@@ -117,6 +179,13 @@ export interface WindowEffectState {
   supportsNativeRound: boolean;
 }
 
+export interface InteractiveRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface WidgetDescriptor {
   id: string;
   windowLabel: string;
@@ -127,19 +196,35 @@ export interface WidgetDescriptor {
   implemented: boolean;
 }
 
+export const DEFAULT_UPDATE_SETTINGS: UpdateSettings = {
+  autoCheck: true,
+  checkIntervalHours: 24,
+  autoUpdate: false,
+  includePrerelease: false,
+  githubRepo: 'NawaNae/widgets',
+  lastCheckedAt: null,
+  skippedVersion: null,
+};
+
 export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   theme: 'win11-acrylic',
   backdropMode: 'acrylic',
   cornerStyle: 'rounded',
   glassOpacity: 0.78,
+  glassBgColor: null,
+  accentPrimary: null,
+  accentSecondary: null,
   glowColor: '#60cdff',
   glowStrength: 0.75,
   widgetScale: 1.0,
   fontScale: 1.0,
+  hoverFadeEnabled: false,
+  hoverFadeOpacity: 0.18,
   alwaysOnTop: false,
   autostart: false,
   closeToTray: true,
   hideFromTaskbar: true,
+  update: { ...DEFAULT_UPDATE_SETTINGS },
 };
 
 export const DEFAULT_OVERRIDES: AppearanceOverrides = {
@@ -152,6 +237,7 @@ export const DEFAULT_WEATHER_CONFIG: WeatherWidgetConfig = {
   refreshMinutes: 15,
   useLiveObs: true,
   showExtraMetrics: true,
+  showForecast: true,
   showHourlyChart: false,
   moenvApiKey: '',
   cwaApiKey: '',
@@ -167,6 +253,9 @@ export const DEFAULT_CALENDAR_CONFIG: CalendarWidgetConfig = {
 
 export const DEFAULT_CLOCK_CONFIG: ClockWidgetConfig = {
   style: 'analog-glass',
+  use24Hour: true,
+  showAmPm: true,
+  amPmStyle: 'en',
   timeFormat: 'HH:mm:ss',
   dateFormat: 'yyyy/MM/dd dddd',
   showSeconds: true,
@@ -191,18 +280,36 @@ export const DEFAULT_CLOCK_CONFIG: ClockWidgetConfig = {
   shadowAngle: 135,
   lockPosition: false,
   clickThrough: false,
+  alarms: [],
+  timers: [
+    { id: 'timer-5m', label: '休息 5 分鐘', durationSecs: 300 },
+    { id: 'timer-25m', label: '番茄鐘', durationSecs: 1500 },
+  ],
+  stopwatches: [{ id: 'sw-1', label: '碼表 1' }],
   overrides: { ...DEFAULT_OVERRIDES },
 };
 
 export const DEFAULT_SUITE_CONFIG: SuiteConfig = {
-  schemaVersion: 3,
-  global: { ...DEFAULT_GLOBAL_SETTINGS },
+  schemaVersion: 4,
+  global: { ...DEFAULT_GLOBAL_SETTINGS, update: { ...DEFAULT_UPDATE_SETTINGS } },
   weather: { ...DEFAULT_WEATHER_CONFIG, overrides: { ...DEFAULT_OVERRIDES } },
   calendar: { ...DEFAULT_CALENDAR_CONFIG, overrides: { ...DEFAULT_OVERRIDES } },
-  clock: { ...DEFAULT_CLOCK_CONFIG, overrides: { ...DEFAULT_OVERRIDES } },
+  clock: {
+    ...DEFAULT_CLOCK_CONFIG,
+    alarms: [],
+    timers: DEFAULT_CLOCK_CONFIG.timers.map((t) => ({ ...t })),
+    stopwatches: DEFAULT_CLOCK_CONFIG.stopwatches.map((s) => ({ ...s })),
+    overrides: { ...DEFAULT_OVERRIDES },
+  },
   openWidgets: ['weather'],
   widgetOverrides: {},
 };
+
+function cleanHex(v?: string | null): string | null {
+  if (!v) return null;
+  const t = v.trim();
+  return t.length > 0 ? t : null;
+}
 
 export function resolveAppearance(
   global: GlobalSettings,
@@ -214,10 +321,15 @@ export function resolveAppearance(
       backdropMode: global.backdropMode,
       cornerStyle: global.cornerStyle,
       glassOpacity: global.glassOpacity,
+      glassBgColor: cleanHex(global.glassBgColor),
+      accentPrimary: cleanHex(global.accentPrimary),
+      accentSecondary: cleanHex(global.accentSecondary),
       glowColor: global.glowColor,
       glowStrength: global.glowStrength,
       widgetScale: global.widgetScale,
       fontScale: global.fontScale,
+      hoverFadeEnabled: global.hoverFadeEnabled ?? false,
+      hoverFadeOpacity: global.hoverFadeOpacity ?? 0.18,
       alwaysOnTop: global.alwaysOnTop,
       hideFromTaskbar: global.hideFromTaskbar,
     };
@@ -227,10 +339,15 @@ export function resolveAppearance(
     backdropMode: overrides.backdropMode ?? global.backdropMode,
     cornerStyle: overrides.cornerStyle ?? global.cornerStyle,
     glassOpacity: overrides.glassOpacity ?? global.glassOpacity,
+    glassBgColor: cleanHex(overrides.glassBgColor) ?? cleanHex(global.glassBgColor),
+    accentPrimary: cleanHex(overrides.accentPrimary) ?? cleanHex(global.accentPrimary),
+    accentSecondary: cleanHex(overrides.accentSecondary) ?? cleanHex(global.accentSecondary),
     glowColor: overrides.glowColor ?? global.glowColor,
     glowStrength: overrides.glowStrength ?? global.glowStrength,
     widgetScale: overrides.widgetScale ?? global.widgetScale,
     fontScale: overrides.fontScale ?? global.fontScale,
+    hoverFadeEnabled: overrides.hoverFadeEnabled ?? global.hoverFadeEnabled ?? false,
+    hoverFadeOpacity: overrides.hoverFadeOpacity ?? global.hoverFadeOpacity ?? 0.18,
     alwaysOnTop: overrides.alwaysOnTop ?? global.alwaysOnTop,
     hideFromTaskbar: global.hideFromTaskbar,
   };

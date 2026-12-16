@@ -1,6 +1,10 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import {
+    createHoverZoneReporter,
+    type HoverZoneReporter,
+  } from '../../controllers/hoverFade';
+  import {
     applyWindowAppearance,
     getSuiteConfig,
     getTaiwanCalendarYear,
@@ -14,6 +18,7 @@
     setWidgetAlwaysOnTop,
     setWidgetVisible,
   } from '../../controllers/ipc';
+  import { buildAppearanceRootStyle } from '../../models/appearance';
   import {
     compactHolidayLabel,
     formatIsoDate,
@@ -28,6 +33,7 @@
     type SuiteConfig,
     type WindowEffectState,
   } from '../../models/settings';
+  import HoverDragButton from '../shared/HoverDragButton.svelte';
   import CalendarSettingsSheet from './CalendarSettingsSheet.svelte';
 
   const BASE_WIDTH = 348;
@@ -47,6 +53,7 @@
   let yearCache = $state<Record<number, CalendarYearData>>({});
   let loading = $state(false);
   let showSettings = $state(false);
+  let hoverFaded = $state(false);
   let visibleWidgets = $state<string[]>(['calendar']);
 
   let rootEl = $state<HTMLElement | null>(null);
@@ -54,6 +61,7 @@
   let contentMeasureEl = $state<HTMLElement | null>(null);
   let footerEl = $state<HTMLElement | null>(null);
   let viewportWidth = $state(BASE_WIDTH);
+  let hoverReporter: HoverZoneReporter | null = null;
 
   const inBrowserPreview = !isTauriRuntime();
   const calConfig = $derived(suiteConfig.calendar);
@@ -67,11 +75,16 @@
     return Math.max(0.7, Math.min(1.25, clamped));
   });
 
-  const nativeRadiusCss = $derived(
-    effectState.nativeCornerRadiusPx !== null
-      ? `--native-radius-shell: ${effectState.nativeCornerRadiusPx}px;`
-      : '',
-  );
+  const rootStyle = $derived(buildAppearanceRootStyle(appearance, effectState));
+
+  $effect(() => {
+    const paused = showSettings;
+    void appearance.hoverFadeEnabled;
+    hoverReporter?.sync(paused);
+    if (!appearance.hoverFadeEnabled) {
+      hoverFaded = false;
+    }
+  });
 
   // Lookup map across all loaded years (current + adjacent years for leading/trailing cells & countdown)
   const dayMap = $derived(() => {
@@ -322,6 +335,12 @@
       ro.observe(rootEl);
     }
 
+    hoverReporter = createHoverZoneReporter(
+      () => shellEl,
+      () => showSettings,
+    );
+    hoverReporter.sync(showSettings);
+
     (async () => {
       suiteConfig = await getSuiteConfig();
       visibleWidgets = await getVisibleWidgets();
@@ -332,6 +351,7 @@
         void ensureYearLoaded(viewYear + 1);
       }
       void syncWindowSize();
+      hoverReporter?.sync(showSettings);
 
       cleanupEvents = await listenSuiteEvents({
         onConfigUpdated: (updated) => {
@@ -348,11 +368,15 @@
           ) {
             void syncWindowSize();
           }
+          hoverReporter?.sync(showSettings);
         },
         onWidgetsVisibilityChanged: (ids) => {
           visibleWidgets = ids;
         },
         onTrayRefresh: () => void ensureYearLoaded(viewYear, true),
+        onHoverFadeChanged: (hovered) => {
+          hoverFaded = hovered;
+        },
       });
 
       midnightTimer = setInterval(() => {
@@ -365,6 +389,8 @@
     })();
 
     return () => {
+      hoverReporter?.destroy();
+      hoverReporter = null;
       ro?.disconnect();
       cleanupEvents?.();
       if (midnightTimer) clearInterval(midnightTimer);
@@ -379,21 +405,38 @@
   class="widget-root theme-{appearance.theme}"
   class:backdrop-transparent-glow={appearance.backdropMode === 'transparent-glow'}
   class:browser-stage={inBrowserPreview}
-  style="--font-scale: {appearance.fontScale}; --glass-opacity: {appearance.glassOpacity}; --glow-color: {appearance.glowColor}; --glow-strength: {appearance.glowStrength}; {nativeRadiusCss}"
+  style={rootStyle}
 >
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     bind:this={shellEl}
     class="widget-shell"
+    class:hover-faded={appearance.hoverFadeEnabled && hoverFaded && !showSettings}
     style="zoom: {effectiveUiScale()}; {inBrowserPreview ? `width: ${BASE_WIDTH}px; height: ${computeTargetHeight()}px;` : ''}"
+    onmouseenter={() => {
+      if (inBrowserPreview && appearance.hoverFadeEnabled && !showSettings) {
+        hoverFaded = true;
+      }
+    }}
+    onmouseleave={() => {
+      if (inBrowserPreview) {
+        hoverFaded = false;
+      }
+    }}
   >
     <div class="sheen-layer" aria-hidden="true"></div>
 
     <header class="cal-header glow-scope" data-tauri-drag-region="deep">
-      <div class="month-title-group">
-        <span class="month-main t-num">{viewYear}年 {viewMonth + 1}月</span>
-        {#if calConfig.showRocYear && toRocYear(viewYear) > 0}
-          <span class="roc-pill t-num">民國{toRocYear(viewYear)}</span>
+      <div class="cal-header-left">
+        {#if appearance.hoverFadeEnabled}
+          <HoverDragButton compact={true} />
         {/if}
+        <div class="month-title-group hover-fade-layer">
+          <span class="month-main t-num">{viewYear}年 {viewMonth + 1}月</span>
+          {#if calConfig.showRocYear && toRocYear(viewYear) > 0}
+            <span class="roc-pill t-num">民國{toRocYear(viewYear)}</span>
+          {/if}
+        </div>
       </div>
 
       <div class="header-actions">
@@ -401,6 +444,7 @@
           <button
             type="button"
             class="nav-btn"
+            data-hover-keep="true"
             onclick={() => void navigateMonth(-1)}
             title="上個月"
             aria-label="上個月"
@@ -410,6 +454,7 @@
           <button
             type="button"
             class="today-btn"
+            data-hover-keep="true"
             onclick={() => void jumpToToday()}
             title="回到今天"
           >
@@ -418,6 +463,7 @@
           <button
             type="button"
             class="nav-btn"
+            data-hover-keep="true"
             onclick={() => void navigateMonth(1)}
             title="下個月"
             aria-label="下個月"
@@ -430,6 +476,7 @@
           type="button"
           class="icon-btn"
           class:active={appearance.alwaysOnTop}
+          data-hover-keep="true"
           onclick={() => void handleTogglePin()}
           title={appearance.alwaysOnTop ? '取消視窗置頂' : '視窗置頂 (Always on Top)'}
           aria-label="切換視窗置頂"
@@ -443,6 +490,7 @@
         <button
           type="button"
           class="icon-btn"
+          data-hover-keep="true"
           onclick={() => {
             showSettings = true;
             void syncWindowSize();
@@ -459,6 +507,7 @@
         <button
           type="button"
           class="icon-btn close-btn"
+          data-hover-keep="true"
           onclick={() => void hideToTray()}
           title="隱藏至系統匣"
           aria-label="隱藏至系統匣"
@@ -471,7 +520,7 @@
       </div>
     </header>
 
-    <div class="cal-body glow-scope">
+    <div class="cal-body glow-scope hover-fade-layer">
       <div class="content-measure" bind:this={contentMeasureEl}>
         <div class="week-row" data-tauri-drag-region="deep">
           {#each weekdaysHeader as wk}
@@ -531,7 +580,7 @@
       </div>
     </div>
 
-    <footer class="cal-footer glow-scope" bind:this={footerEl} data-tauri-drag-region="deep">
+    <footer class="cal-footer glow-scope hover-fade-layer" bind:this={footerEl} data-tauri-drag-region="deep">
       <span class="t-caption">
         {#if loading}
           更新臺灣行事曆中...
@@ -611,6 +660,13 @@
     cursor: grabbing;
   }
 
+  .cal-header-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+
   .month-title-group {
     display: inline-flex;
     align-items: center;
@@ -629,8 +685,8 @@
   .roc-pill {
     font-size: var(--fs-micro);
     font-weight: 600;
-    color: var(--accent-primary);
-    background: var(--accent-soft);
+    color: var(--accent-secondary);
+    background: var(--accent-secondary-soft);
     padding: 1px 6px;
     border-radius: 999px;
     white-space: nowrap;

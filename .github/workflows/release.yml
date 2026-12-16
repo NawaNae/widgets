@@ -1,0 +1,168 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Windows Release
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust stable (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+
+      - name: Verify manifest versions and resolve release version
+        id: version
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $pkgVersion = (Get-Content -Raw -Encoding utf8 'package.json' | ConvertFrom-Json).version
+          $tauriVersion = (Get-Content -Raw -Encoding utf8 'src-tauri/tauri.conf.json' | ConvertFrom-Json).version
+          $cargoRaw = Get-Content -Raw -Encoding utf8 'src-tauri/Cargo.toml'
+
+          if ($cargoRaw -match '(?ms)^\[package\](?:(?!\r?\n\[).)*?\r?\nversion\s*=\s*"([^"]+)"') {
+            $cargoVersion = $Matches[1]
+          } else {
+            throw 'Failed to parse [package] version from src-tauri/Cargo.toml'
+          }
+
+          Write-Host "package.json:            $pkgVersion"
+          Write-Host "src-tauri/Cargo.toml:    $cargoVersion"
+          Write-Host "src-tauri/tauri.conf.json: $tauriVersion"
+
+          if (($pkgVersion -ne $cargoVersion) -or ($pkgVersion -ne $tauriVersion)) {
+            throw "Version mismatch across manifests: package.json=$pkgVersion, Cargo.toml=$cargoVersion, tauri.conf.json=$tauriVersion"
+          }
+
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
+            Write-Host "Git tag version:         $tagVersion"
+            if ($tagVersion -ne $pkgVersion) {
+              throw "Git tag version ($tagVersion) does not match manifest version ($pkgVersion)"
+            }
+            $resolvedVersion = $tagVersion
+          } else {
+            $resolvedVersion = $pkgVersion
+          }
+
+          $isPrerelease = if ($resolvedVersion -like '*-*') { 'true' } else { 'false' }
+          "version=$resolvedVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "is_prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run frontend type check and build
+        run: |
+          pnpm check
+          pnpm build
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build standalone release executable
+        run: cargo build --release --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Tauri Windows installers (MSI & NSIS)
+        run: |
+          $ErrorActionPreference = 'Continue'
+          pnpm tauri build --bundles msi,nsis
+          if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Tauri bundler exited with code $LASTEXITCODE; continuing with standalone executable."
+          }
+
+      - name: Collect release artifacts and generate SHA256SUMS.txt
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $outDir = Join-Path $PWD 'release-artifacts'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $standaloneSrc = 'src-tauri/target/release/taiwan-weather-widget.exe'
+          if (-not (Test-Path $standaloneSrc)) {
+            throw "Standalone binary not found at $standaloneSrc"
+          }
+
+          $standaloneName = "TaiwanWidgetSuite-$env:RELEASE_VERSION-windows-x64.exe"
+          Copy-Item -Path $standaloneSrc -Destination (Join-Path $outDir $standaloneName) -Force
+
+          $msiDir = 'src-tauri/target/release/bundle/msi'
+          if (Test-Path $msiDir) {
+            Get-ChildItem -Path $msiDir -Filter '*.msi' -File | ForEach-Object {
+              Copy-Item -Path $_.FullName -Destination (Join-Path $outDir $_.Name) -Force
+            }
+          }
+
+          $nsisDir = 'src-tauri/target/release/bundle/nsis'
+          if (Test-Path $nsisDir) {
+            Get-ChildItem -Path $nsisDir -Filter '*-setup.exe' -File | ForEach-Object {
+              Copy-Item -Path $_.FullName -Destination (Join-Path $outDir $_.Name) -Force
+            }
+          }
+
+          $artifactFiles = Get-ChildItem -Path $outDir -File | Sort-Object Name
+          $checksumLines = foreach ($file in $artifactFiles) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+
+          $checksumPath = Join-Path $outDir 'SHA256SUMS.txt'
+          [System.IO.File]::WriteAllText(
+            $checksumPath,
+            ($checksumLines -join "`n") + "`n",
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+          Write-Host 'Collected release artifacts:'
+          Get-ChildItem -Path $outDir -File | Select-Object Name, Length | Format-Table -AutoSize
+          Write-Host 'SHA256SUMS.txt:'
+          Get-Content -Path $checksumPath
+
+      - name: Upload workflow build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-${{ steps.version.outputs.version }}
+          path: release-artifacts/*
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          files: release-artifacts/*
+          generate_release_notes: true
+          prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}

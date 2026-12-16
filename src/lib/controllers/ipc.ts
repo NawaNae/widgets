@@ -8,22 +8,25 @@ import {
   DEFAULT_CLOCK_CONFIG,
   DEFAULT_GLOBAL_SETTINGS,
   DEFAULT_SUITE_CONFIG,
+  DEFAULT_UPDATE_SETTINGS,
   DEFAULT_WEATHER_CONFIG,
   type CalendarWidgetConfig,
   type ClockWidgetConfig,
   type GlobalSettings,
+  type InteractiveRect,
   type SuiteConfig,
   type WeatherWidgetConfig,
   type WidgetDescriptor,
   type WindowEffectState,
 } from '../models/settings';
+import type { UpdateApplyResult, UpdateCheckResult } from '../models/updater';
 import type { DetectedLocation, TownshipInfo, WeatherBundle } from '../models/weather';
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-const SUITE_LS_KEY = 'tww_suite_config_v3';
+const SUITE_LS_KEY = 'tww_suite_config_v4';
 
 const PREVIEW_COUNTIES = [
   '基隆市', '臺北市', '新北市', '桃園市', '新竹市', '新竹縣', '苗栗縣',
@@ -54,8 +57,12 @@ function loadPreviewConfig(): SuiteConfig {
     if (!raw) return structuredClone(DEFAULT_SUITE_CONFIG);
     const parsed = JSON.parse(raw) as Partial<SuiteConfig>;
     return {
-      schemaVersion: 3,
-      global: { ...DEFAULT_GLOBAL_SETTINGS, ...(parsed.global ?? {}) },
+      schemaVersion: 4,
+      global: {
+        ...DEFAULT_GLOBAL_SETTINGS,
+        ...(parsed.global ?? {}),
+        update: { ...DEFAULT_UPDATE_SETTINGS, ...(parsed.global?.update ?? {}) },
+      },
       weather: {
         ...DEFAULT_WEATHER_CONFIG,
         ...(parsed.weather ?? {}),
@@ -337,6 +344,66 @@ export async function setWidgetAlwaysOnTop(widgetId: string, enabled: boolean): 
   return invoke<void>('set_widget_always_on_top', { widgetId, enabled });
 }
 
+export async function setHoverInteractiveRects(
+  rects: InteractiveRect[],
+  paused: boolean,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>('set_hover_interactive_rects', { rects, paused });
+  } catch {
+    // Ignore transient IPC errors during window teardown
+  }
+}
+
+// ── Updater Controller IPC ───────────────────────────────────────────────────
+
+export async function getAppVersion(): Promise<string> {
+  if (!isTauriRuntime()) return '0.2.0';
+  return invoke<string>('get_app_version');
+}
+
+export async function getCachedUpdate(): Promise<UpdateCheckResult | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<UpdateCheckResult | null>('get_cached_update');
+}
+
+export async function checkForUpdates(): Promise<UpdateCheckResult> {
+  if (!isTauriRuntime()) {
+    return {
+      currentVersion: '0.2.0',
+      latestVersion: '0.2.0',
+      hasUpdate: false,
+      releaseName: 'v0.2.0 (預覽模式)',
+      releaseNotes: '瀏覽器預覽模式下不執行實際 GitHub 下載。',
+      publishedAt: new Date().toISOString(),
+      htmlUrl: 'https://github.com/NawaNae/widgets/releases',
+      isPrerelease: false,
+      asset: null,
+      sha256VerifiedAvailable: true,
+      installStrategy: 'atomic-replace',
+      checkedAt: '剛剛',
+    };
+  }
+  return invoke<UpdateCheckResult>('check_for_updates');
+}
+
+export async function downloadAndInstallUpdate(
+  check: UpdateCheckResult,
+  requireSha256 = false,
+): Promise<UpdateApplyResult> {
+  if (!isTauriRuntime()) {
+    return {
+      status: 'up-to-date',
+      message: '瀏覽器預覽模式無法執行本機更新。',
+      restartRequired: false,
+      filePath: null,
+      verifiedSha256: null,
+    };
+  }
+  return invoke<UpdateApplyResult>('download_and_install_update', { check, requireSha256 });
+}
+
 // ── Window & Suite Controller IPC ────────────────────────────────────────────
 
 export async function listWidgets(): Promise<WidgetDescriptor[]> {
@@ -449,6 +516,9 @@ export async function listenSuiteEvents(handlers: {
   onWidgetsVisibilityChanged?: (visibleIds: string[]) => void;
   onTrayRefresh?: () => void;
   onTrayTogglePin?: () => void;
+  onHoverFadeChanged?: (hovered: boolean) => void;
+  onUpdateStatus?: (result: UpdateCheckResult) => void;
+  onFocusSettingsSection?: (section: string) => void;
 }): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
   const unsubs: Array<() => void> = [];
@@ -471,6 +541,28 @@ export async function listenSuiteEvents(handlers: {
   }
   if (handlers.onTrayTogglePin) {
     unsubs.push(await listen('tray-toggle-pin', () => handlers.onTrayTogglePin?.()));
+  }
+  if (handlers.onHoverFadeChanged) {
+    const win = getCurrentWindow();
+    unsubs.push(
+      await win.listen<boolean>('hover-fade-changed', (ev) => {
+        handlers.onHoverFadeChanged?.(Boolean(ev.payload));
+      }),
+    );
+  }
+  if (handlers.onUpdateStatus) {
+    unsubs.push(
+      await listen<UpdateCheckResult>('suite-update-status', (ev) => {
+        handlers.onUpdateStatus?.(ev.payload);
+      }),
+    );
+  }
+  if (handlers.onFocusSettingsSection) {
+    unsubs.push(
+      await listen<string>('settings-center-focus-section', (ev) => {
+        handlers.onFocusSettingsSection?.(ev.payload);
+      }),
+    );
   }
   return () => {
     for (const u of unsubs) u();
