@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { COLOR_PALETTE_PRESETS, type ColorPalettePreset } from '../../models/appearance';
   import {
     THEMES,
     type BackdropMode,
@@ -11,10 +12,15 @@
     backdropMode: BackdropMode;
     cornerStyle: CornerStyle;
     glassOpacity: number;
+    glassBgColor?: string | null;
+    accentPrimary?: string | null;
+    accentSecondary?: string | null;
     glowColor: string;
     glowStrength: number;
     widgetScale: number;
     fontScale: number;
+    hoverFadeEnabled: boolean;
+    hoverFadeOpacity: number;
   }
 
   interface Props {
@@ -26,6 +32,34 @@
   let { values, onChange, compact = false }: Props = $props();
 
   const GLOW_PRESETS = ['#60cdff', '#38f2b8', '#fbbf24', '#f472b6', '#c084fc', '#ffffff'];
+  const PRIMARY_SWATCHES = ['#60cdff', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#2563eb'];
+  const SECONDARY_SWATCHES = ['#a78bfa', '#38bdf8', '#c084fc', '#fb923c', '#34d399', '#81a1c1'];
+
+  function normHex(v?: string | null): string | null {
+    const t = v?.trim().toLowerCase();
+    return t && t.length > 0 ? t : null;
+  }
+
+  function isPaletteActive(preset: ColorPalettePreset): boolean {
+    return (
+      normHex(values.glassBgColor) === normHex(preset.glassBgColor) &&
+      normHex(values.accentPrimary) === normHex(preset.accentPrimary) &&
+      normHex(values.accentSecondary) === normHex(preset.accentSecondary)
+    );
+  }
+
+  function applyPalette(preset: ColorPalettePreset) {
+    onChange({
+      glassBgColor: preset.glassBgColor,
+      accentPrimary: preset.accentPrimary,
+      accentSecondary: preset.accentSecondary,
+    });
+  }
+
+  const glassDisabled = $derived(values.backdropMode === 'transparent-glow');
+  const activeGlassHex = $derived(normHex(values.glassBgColor));
+  const activePrimaryHex = $derived(normHex(values.accentPrimary));
+  const activeSecondaryHex = $derived(normHex(values.accentSecondary));
 </script>
 
 <div class="appearance-wrap" class:compact>
@@ -45,6 +79,164 @@
         <span class="th-name">{th.name}</span>
       </button>
     {/each}
+  </div>
+
+  <div class="group-label">配色群組與自訂色彩</div>
+  <div class="settings-group card-surface">
+    <div class="palette-section">
+      <div class="row-copy">
+        <span class="row-title">精選配色群組</span>
+        <span class="row-sub">一鍵套用毛玻璃底色、主色與副色組合</span>
+      </div>
+      <div class="palette-grid">
+        {#each COLOR_PALETTE_PRESETS as preset (preset.id)}
+          {@const selected = isPaletteActive(preset)}
+          <button
+            type="button"
+            class="palette-chip"
+            class:selected
+            onclick={() => applyPalette(preset)}
+            title={preset.name}
+          >
+            <span class="palette-dots" aria-hidden="true">
+              <span
+                class="p-dot bg-dot"
+                style:background={preset.glassBgColor ?? 'linear-gradient(135deg, #273449, #60cdff)'}
+              ></span>
+              <span
+                class="p-dot"
+                style:background={preset.accentPrimary ?? 'var(--accent-primary)'}
+              ></span>
+              <span
+                class="p-dot"
+                style:background={preset.accentSecondary ?? 'var(--accent-secondary)'}
+              ></span>
+            </span>
+            <span class="palette-name">{preset.name}</span>
+          </button>
+        {/each}
+      </div>
+    </div>
+
+    <div class="color-row" class:disabled-row={glassDisabled}>
+      <div class="row-copy">
+        <span class="row-title">毛玻璃背景底色</span>
+        <span class="row-sub">
+          {#if glassDisabled}
+            全透明+光暈模式下不套用底色
+          {:else if activeGlassHex}
+            自訂色 <span class="hex-tag t-num">{activeGlassHex.toUpperCase()}</span>
+          {:else}
+            跟隨目前主題預設底色
+          {/if}
+        </span>
+      </div>
+      <div class="color-controls">
+        <input
+          type="color"
+          class="color-picker"
+          disabled={glassDisabled}
+          value={activeGlassHex ?? '#141a24'}
+          oninput={(e) => onChange({ glassBgColor: e.currentTarget.value })}
+          aria-label="選擇毛玻璃背景底色"
+          title="自訂毛玻璃背景底色"
+        />
+        <button
+          type="button"
+          class="reset-btn"
+          disabled={glassDisabled || !activeGlassHex}
+          onclick={() => onChange({ glassBgColor: null })}
+        >
+          還原
+        </button>
+      </div>
+    </div>
+
+    <div class="color-row stacked-color">
+      <div class="color-row-top">
+        <div class="row-copy">
+          <span class="row-title">主色 (Accent Primary)</span>
+          <span class="row-sub">
+            {#if activePrimaryHex}
+              自訂色 <span class="hex-tag t-num">{activePrimaryHex.toUpperCase()}</span>
+            {:else}
+              按鈕、開關與重點數值跟隨主題預設
+            {/if}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="reset-btn"
+          disabled={!activePrimaryHex}
+          onclick={() => onChange({ accentPrimary: null })}
+        >
+          還原
+        </button>
+      </div>
+      <div class="swatches">
+        {#each PRIMARY_SWATCHES as col (col)}
+          <button
+            type="button"
+            class="color-dot"
+            class:active={activePrimaryHex === col}
+            style:background={col}
+            onclick={() => onChange({ accentPrimary: col })}
+            aria-label="選擇主色 {col}"
+          ></button>
+        {/each}
+        <input
+          type="color"
+          class="color-picker"
+          value={activePrimaryHex ?? '#60cdff'}
+          oninput={(e) => onChange({ accentPrimary: e.currentTarget.value })}
+          aria-label="自訂主色"
+          title="自訂主色"
+        />
+      </div>
+    </div>
+
+    <div class="color-row stacked-color">
+      <div class="color-row-top">
+        <div class="row-copy">
+          <span class="row-title">副色 (Accent Secondary)</span>
+          <span class="row-sub">
+            {#if activeSecondaryHex}
+              自訂色 <span class="hex-tag t-num">{activeSecondaryHex.toUpperCase()}</span>
+            {:else}
+              輔助標籤、曲線與次重點跟隨主題預設
+            {/if}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="reset-btn"
+          disabled={!activeSecondaryHex}
+          onclick={() => onChange({ accentSecondary: null })}
+        >
+          還原
+        </button>
+      </div>
+      <div class="swatches">
+        {#each SECONDARY_SWATCHES as col (col)}
+          <button
+            type="button"
+            class="color-dot"
+            class:active={activeSecondaryHex === col}
+            style:background={col}
+            onclick={() => onChange({ accentSecondary: col })}
+            aria-label="選擇副色 {col}"
+          ></button>
+        {/each}
+        <input
+          type="color"
+          class="color-picker"
+          value={activeSecondaryHex ?? '#a78bfa'}
+          oninput={(e) => onChange({ accentSecondary: e.currentTarget.value })}
+          aria-label="自訂副色"
+          title="自訂副色"
+        />
+      </div>
+    </div>
   </div>
 
   <div class="group-label">背景模式與邊角</div>
@@ -86,7 +278,7 @@
       <div class="glow-row">
         <span class="row-title">光暈色彩</span>
         <div class="swatches">
-          {#each GLOW_PRESETS as col}
+          {#each GLOW_PRESETS as col (col)}
             <button
               type="button"
               class="color-dot"
@@ -199,6 +391,41 @@
       />
     </div>
   </div>
+
+  <div class="group-label">滑鼠移入透明與自動穿透</div>
+  <div class="settings-group card-surface">
+    <label class="switch-row">
+      <div class="row-copy">
+        <span class="row-title">滑鼠移入變透明並自動穿透非按鈕區</span>
+        <span class="row-sub">按鈕保持原色可點擊，並顯示專屬拖曳按鈕</span>
+      </div>
+      <span class="ios-switch" class:on={values.hoverFadeEnabled}>
+        <input
+          type="checkbox"
+          checked={values.hoverFadeEnabled}
+          onchange={(e) => onChange({ hoverFadeEnabled: e.currentTarget.checked })}
+        />
+        <span class="thumb"></span>
+      </span>
+    </label>
+
+    {#if values.hoverFadeEnabled}
+      <div class="slider-row">
+        <div class="slider-top">
+          <span class="row-title">滑鼠移入時透明度</span>
+          <span class="row-val t-num">{Math.round(values.hoverFadeOpacity * 100)}%</span>
+        </div>
+        <input
+          type="range"
+          min="0.05"
+          max="0.85"
+          step="0.05"
+          value={values.hoverFadeOpacity}
+          oninput={(e) => onChange({ hoverFadeOpacity: parseFloat(e.currentTarget.value) })}
+        />
+      </div>
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -281,25 +508,174 @@
     overflow: hidden;
   }
 
+  .palette-section,
+  .color-row,
   .seg-setting-row,
   .slider-row,
-  .glow-row {
+  .glow-row,
+  .switch-row {
     padding: 8px 11px;
     border-bottom: 1px solid var(--border-inner);
   }
 
+  .palette-section:last-child,
+  .color-row:last-child,
   .seg-setting-row:last-child,
   .slider-row:last-child,
-  .glow-row:last-child {
+  .glow-row:last-child,
+  .switch-row:last-child {
     border-bottom: none;
   }
 
-  .seg-setting-row,
-  .glow-row {
+  .palette-section {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .palette-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 5px;
+  }
+
+  .compact .palette-grid {
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  }
+
+  .palette-chip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 7px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-inner);
+    background: var(--surface-pill);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-micro);
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+    min-width: 0;
+  }
+
+  .palette-chip:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
+
+  .palette-chip.selected {
+    border-color: var(--accent-primary);
+    background: var(--accent-soft);
+    color: var(--text-primary);
+  }
+
+  .palette-dots {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  .p-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    margin-left: -3px;
+  }
+
+  .p-dot:first-child {
+    margin-left: 0;
+  }
+
+  .p-dot.bg-dot {
+    border-color: rgba(255, 255, 255, 0.48);
+  }
+
+  .palette-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .color-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+  }
+
+  .color-row.stacked-color {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+  }
+
+  .color-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .color-row.disabled-row {
+    opacity: 0.52;
+  }
+
+  .color-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .hex-tag {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-secondary);
+    background: var(--surface-pill);
+    padding: 0 5px;
+    border-radius: 4px;
+    margin-left: 2px;
+  }
+
+  .reset-btn {
+    border: 1px solid var(--border-outer);
+    background: var(--surface-pill);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-micro);
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 130ms ease, color 130ms ease, border-color 130ms ease, opacity 130ms ease;
+  }
+
+  .reset-btn:hover:not(:disabled) {
+    background: var(--surface-hover);
+    border-color: var(--accent-primary);
+    color: var(--text-primary);
+  }
+
+  .reset-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  .seg-setting-row,
+  .glow-row,
+  .switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .switch-row {
+    cursor: pointer;
   }
 
   .seg-setting-row.stacked {
@@ -364,6 +740,7 @@
   .swatches {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
   }
 
@@ -374,6 +751,11 @@
     border: 2px solid transparent;
     cursor: pointer;
     padding: 0;
+    transition: transform 110ms ease, border-color 120ms ease;
+  }
+
+  .color-dot:hover {
+    transform: scale(1.1);
   }
 
   .color-dot.active {
@@ -382,13 +764,17 @@
   }
 
   .color-picker {
-    width: 24px;
+    width: 26px;
     height: 22px;
     padding: 0;
     border: 1px solid var(--border-outer);
     border-radius: 6px;
     background: transparent;
     cursor: pointer;
+  }
+
+  .color-picker:disabled {
+    cursor: not-allowed;
   }
 
   .slider-row {
@@ -430,6 +816,46 @@
     border: 2px solid var(--surface-elevated);
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
     cursor: pointer;
+  }
+
+  .ios-switch {
+    position: relative;
+    width: 38px;
+    height: 22px;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: var(--surface-pill);
+    border: 1px solid var(--border-outer);
+    transition: background 180ms ease, border-color 180ms ease;
+  }
+
+  .ios-switch.on {
+    background: var(--accent-primary);
+    border-color: transparent;
+  }
+
+  .ios-switch input {
+    position: absolute;
+    opacity: 0;
+    inset: 0;
+    margin: 0;
+    cursor: pointer;
+  }
+
+  .ios-switch .thumb {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .ios-switch.on .thumb {
+    transform: translateX(16px);
   }
 
   .compact .swatch {

@@ -1,11 +1,14 @@
 <script lang="ts">
-  import type { BackdropMode, ThemeId } from '../../models/settings';
+  import { getAmPmLabel } from '../../models/clock';
+  import type { AmPmStyle, BackdropMode, ThemeId } from '../../models/settings';
 
   interface Props {
     mode: 'analog-realistic' | 'analog-glass';
     now: Date;
     showSeconds: boolean;
     showDate: boolean;
+    showAmPm?: boolean;
+    amPmStyle?: AmPmStyle;
     smoothSweep: boolean;
     numerals: 'arabic' | 'roman' | 'minimal';
     theme: ThemeId;
@@ -20,6 +23,8 @@
     now,
     showSeconds,
     showDate,
+    showAmPm = false,
+    amPmStyle = 'en',
     smoothSweep,
     numerals,
     theme,
@@ -44,6 +49,7 @@
   const dayNum = $derived(now.getDate());
   const weekChar = $derived(['週日', '週一', '週二', '週三', '週四', '週五', '週六'][now.getDay()]);
   const monthDay = $derived(`${now.getMonth() + 1}/${dayNum}`);
+  const amPmLabel = $derived(getAmPmLabel(now, amPmStyle));
 
   const ARABIC = ['12', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'];
   const ROMAN = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
@@ -283,6 +289,46 @@
       </g>
     {/if}
 
+    <!-- Horological AM/PM Micro-Pill at 12-below -->
+    {#if showAmPm}
+      <g transform="translate(92, 69)">
+        <rect
+          x="0"
+          y="0"
+          width="36"
+          height="16"
+          rx="8"
+          fill={isGlass
+            ? isLight
+              ? 'rgba(15,23,42,0.09)'
+              : 'rgba(255,255,255,0.12)'
+            : isLight
+              ? '#e8edf5'
+              : 'rgba(10,14,22,0.78)'}
+          stroke={isGlass
+            ? 'rgba(255,255,255,0.24)'
+            : isLight
+              ? 'rgba(15,23,42,0.2)'
+              : 'rgba(255,255,255,0.22)'}
+          stroke-width="0.8"
+        />
+        <text
+          x="18"
+          y="8.4"
+          fill={isGlass ? glowColor : dialPrimary}
+          font-size={amPmStyle === 'zh' ? '8.4' : '8.8'}
+          font-weight="700"
+          letter-spacing={amPmStyle === 'zh' ? '0.6' : '0.9'}
+          font-family="'Segoe UI Variable Display', 'SF Pro Display', system-ui, sans-serif"
+          text-anchor="middle"
+          dominant-baseline="central"
+          opacity="0.94"
+        >
+          {amPmLabel}
+        </text>
+      </g>
+    {/if}
+
     <!-- Subtle Dial Branding / Date Window -->
     {#if showDate}
       {#if !isGlass}
@@ -313,7 +359,7 @@
         </g>
         <text
           x="110"
-          y="74"
+          y={showAmPm ? 154 : 74}
           fill={dialSecondary}
           font-size="8.2"
           font-weight="600"

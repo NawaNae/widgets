@@ -117,7 +117,7 @@ pub fn ensure_widget_window(app: &AppHandle, widget_id: &str) -> Result<(), Stri
     let (min_w, min_h, max_w, max_h) = match desc.id.as_str() {
         "calendar" => (260.0, 280.0, 560.0, 740.0),
         "clock" => (150.0, 72.0, 760.0, 760.0),
-        _ => (252.0, 196.0, 520.0, 780.0),
+        _ => (252.0, 128.0, 520.0, 780.0),
     };
 
     // Explicitly set RGBA(0, 0, 0, 0) background_color so tao's Windows WM_ERASEBKGND
@@ -210,10 +210,10 @@ pub fn ensure_settings_center_window(app: &AppHandle) -> Result<(), String> {
 
     let url = WebviewUrl::App("index.html?view=settings-center".into());
     let win = WebviewWindowBuilder::new(app, SETTINGS_CENTER_LABEL, url)
-        .title("小工具共用外觀與系統設定")
-        .inner_size(420.0, 620.0)
-        .min_inner_size(360.0, 460.0)
-        .max_inner_size(540.0, 820.0)
+        .title("小工具共用總設定中心")
+        .inner_size(456.0, 660.0)
+        .min_inner_size(380.0, 480.0)
+        .max_inner_size(620.0, 860.0)
         .resizable(true)
         .decorations(false)
         .transparent(true)
@@ -231,6 +231,12 @@ pub fn ensure_settings_center_window(app: &AppHandle) -> Result<(), String> {
         }
     }
 
+    Ok(())
+}
+
+pub fn open_settings_center_with_section(app: &AppHandle, section: &str) -> Result<(), String> {
+    ensure_settings_center_window(app)?;
+    let _ = app.emit("settings-center-focus-section", section);
     Ok(())
 }
 

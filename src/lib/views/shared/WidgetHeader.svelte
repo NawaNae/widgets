@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { WeatherAlert } from '../../models/weather';
   import { getAlertSvg } from '../../weatherIcons';
+  import HoverDragButton from './HoverDragButton.svelte';
 
   interface Props {
     county: string;
@@ -8,6 +9,7 @@
     alerts: WeatherAlert[];
     allActiveAlerts: WeatherAlert[];
     alwaysOnTop: boolean;
+    hoverFadeEnabled?: boolean;
     loading: boolean;
     onOpenLocation: () => void;
     onSelectAlert: (alert: WeatherAlert) => void;
@@ -24,6 +26,7 @@
     alerts,
     allActiveAlerts,
     alwaysOnTop,
+    hoverFadeEnabled = false,
     loading,
     onOpenLocation,
     onSelectAlert,
@@ -38,25 +41,31 @@
 </script>
 
 <header class="header" data-tauri-drag-region="deep">
-  <button
-    type="button"
-    class="loc-btn"
-    onclick={onOpenLocation}
-    title="切換臺灣縣市與鄉鎮市區（支援自動定位）"
-  >
-    <svg class="loc-pin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
-      <path d="M8 14s4.5-4.1 4.5-7.6A4.5 4.5 0 1 0 3.5 6.4C3.5 9.9 8 14 8 14Z" />
-      <circle cx="8" cy="6.4" r="1.5" fill="currentColor" stroke="none" />
-    </svg>
-    <span class="loc-text">
-      <span class="loc-county">{county}</span>
-      <span class="loc-dot">·</span>
-      <span class="loc-town">{township}</span>
-    </span>
-    <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6">
-      <path d="M3 4.5 6 7.5 9 4.5" stroke-linecap="round" stroke-linejoin="round" />
-    </svg>
-  </button>
+  <div class="header-left">
+    {#if hoverFadeEnabled}
+      <HoverDragButton compact={true} />
+    {/if}
+    <button
+      type="button"
+      class="loc-btn"
+      data-hover-keep="true"
+      onclick={onOpenLocation}
+      title="切換臺灣縣市與鄉鎮市區（支援自動定位）"
+    >
+      <svg class="loc-pin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+        <path d="M8 14s4.5-4.1 4.5-7.6A4.5 4.5 0 1 0 3.5 6.4C3.5 9.9 8 14 8 14Z" />
+        <circle cx="8" cy="6.4" r="1.5" fill="currentColor" stroke="none" />
+      </svg>
+      <span class="loc-text">
+        <span class="loc-county">{county}</span>
+        <span class="loc-dot">·</span>
+        <span class="loc-town">{township}</span>
+      </span>
+      <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6">
+        <path d="M3 4.5 6 7.5 9 4.5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </button>
+  </div>
 
   <div class="header-right">
     {#if alerts.length > 0}
@@ -73,6 +82,7 @@
             <button
               type="button"
               class="alert-badge sev-{alert.severity}"
+              data-hover-keep="true"
               onclick={() => onSelectAlert(alert)}
               aria-label={alert.headline}
             >
@@ -102,6 +112,7 @@
       <button
         type="button"
         class="icon-btn national-btn"
+        data-hover-keep="true"
         onclick={onOpenAllAlerts}
         title="目前所在地無警特報（全臺現有 {allActiveAlerts.length} 則特報，點擊檢視）"
         aria-label="檢視全臺即時警特報"
@@ -118,6 +129,7 @@
         type="button"
         class="icon-btn"
         class:active={alwaysOnTop}
+        data-hover-keep="true"
         onclick={onTogglePin}
         title={alwaysOnTop ? '取消視窗置頂' : '視窗置頂 (Always on Top)'}
         aria-label="切換視窗置頂"
@@ -131,6 +143,7 @@
       <button
         type="button"
         class="icon-btn"
+        data-hover-keep="true"
         onclick={onRefresh}
         disabled={loading}
         title="重新整理氣象與空品資料"
@@ -155,6 +168,7 @@
       <button
         type="button"
         class="icon-btn"
+        data-hover-keep="true"
         onclick={onOpenSettings}
         title="開啟天氣小工具設定"
         aria-label="設定"
@@ -168,6 +182,7 @@
       <button
         type="button"
         class="icon-btn close-btn"
+        data-hover-keep="true"
         onclick={onHide}
         title="隱藏至系統匣"
         aria-label="隱藏至系統匣"
@@ -195,6 +210,13 @@
 
   .header:active {
     cursor: grabbing;
+  }
+
+  .header-left {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
   }
 
   .loc-btn {

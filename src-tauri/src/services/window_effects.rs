@@ -1,5 +1,6 @@
-//! Native OS window compositing effects (persistent acrylic blur, DWM rounded/square corners,
-//! borderless cleanup, transparent-glow shadow toggle, and click-through).
+//! Native OS window compositing effects (persistent acrylic blur, custom glass tint,
+//! DWM rounded/square corners, borderless cleanup, transparent-glow shadow toggle,
+//! click-through, and Win32 cursor hit-testing for selective hover-fade click-through).
 //!
 //! Architecture rule: ALL `unsafe` Win32 FFI calls in this repository are strictly isolated
 //! inside this module with documented safety invariants.
@@ -10,6 +11,34 @@ use crate::models::{BackdropMode, ResolvedAppearance, WindowEffectState};
 
 fn is_glass_theme(theme: &str) -> bool {
     matches!(theme, "win11-acrylic" | "macos-vibrancy" | "win7-aero")
+}
+
+/// Parse `#RRGGBB` or `#RGB` into `(r, g, b)`.
+pub fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() == 6 {
+        let r = u8::from_str_radix(&clean[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&clean[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&clean[4..6], 16).ok()?;
+        return Some((r, g, b));
+    }
+    if clean.len() == 3 {
+        let r = u8::from_str_radix(&clean[0..1], 16).ok()? * 17;
+        let g = u8::from_str_radix(&clean[1..2], 16).ok()? * 17;
+        let b = u8::from_str_radix(&clean[2..3], 16).ok()? * 17;
+        return Some((r, g, b));
+    }
+    None
+}
+
+/// Cursor position in logical CSS pixels relative to the window's client top-left,
+/// plus whether the primary mouse button is currently pressed (to preserve active drags).
+#[derive(Debug, Clone, Copy)]
+pub struct WindowCursorSample {
+    pub inside: bool,
+    pub logical_x: f64,
+    pub logical_y: f64,
+    pub lbutton_down: bool,
 }
 
 /// Apply native backdrop, corner preference, shadow policy, always-on-top, and taskbar visibility.
@@ -31,7 +60,7 @@ pub fn apply_window_effects(
 
     #[cfg(target_os = "windows")]
     {
-        win32::apply_windows_effects(window, appearance)
+        win32::apply_windows_effects(window, appearance, false)
     }
 
     #[cfg(target_os = "macos")]
@@ -53,6 +82,36 @@ pub fn apply_window_effects(
     }
 }
 
+/// Temporarily suspend or restore native SWCA acrylic blur while the window is in hover-fade
+/// transparent state, so moving the cursor in genuinely reveals the desktop/windows behind it.
+pub fn set_hover_acrylic_suppressed(
+    window: &WebviewWindow,
+    appearance: &ResolvedAppearance,
+    suppressed: bool,
+) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = win32::apply_windows_effects(window, appearance, suppressed);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, appearance, suppressed);
+    }
+}
+
+/// Sample the OS cursor relative to `window` without installing global mouse hooks.
+pub fn query_cursor_in_window(window: &WebviewWindow) -> Option<WindowCursorSample> {
+    #[cfg(target_os = "windows")]
+    {
+        win32::query_cursor_in_window(window)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        None
+    }
+}
+
 /// Enable or disable mouse click-through (`WS_EX_TRANSPARENT` on Windows / `ignoresMouseEvents` on macOS).
 pub fn apply_click_through(window: &WebviewWindow, enabled: bool) -> Result<(), String> {
     window
@@ -65,11 +124,14 @@ mod win32 {
     use std::ffi::c_void;
 
     use tauri::WebviewWindow;
-    use windows_sys::Win32::Foundation::{BOOL, HWND};
+    use windows_sys::Win32::Foundation::{BOOL, HWND, POINT, RECT};
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
 
-    use super::is_glass_theme;
+    use super::{is_glass_theme, parse_hex_rgb, WindowCursorSample};
     use crate::models::{BackdropMode, CornerStyle, ResolvedAppearance, WindowEffectState};
 
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
@@ -102,9 +164,51 @@ mod win32 {
     const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
     const WCA_ACCENT_POLICY: u32 = 19;
 
+    pub fn query_cursor_in_window(window: &WebviewWindow) -> Option<WindowCursorSample> {
+        let raw_hwnd = window.hwnd().ok()?;
+        let hwnd: HWND = raw_hwnd.0 as HWND;
+        let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+
+        let mut pt = POINT { x: 0, y: 0 };
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+
+        // SAFETY: `pt` and `rect` are valid stack-allocated Win32 structs and `hwnd` is a live
+        // top-level window handle managed by Tauri. `GetCursorPos`, `ScreenToClient`,
+        // `GetClientRect`, and `GetAsyncKeyState` are standard read-only Win32 queries.
+        unsafe {
+            if GetCursorPos(&mut pt) == 0 {
+                return None;
+            }
+            if ScreenToClient(hwnd, &mut pt) == 0 {
+                return None;
+            }
+            if GetClientRect(hwnd, &mut rect) == 0 {
+                return None;
+            }
+            let lbutton_down = (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0;
+            let inside = pt.x >= rect.left
+                && pt.x < rect.right
+                && pt.y >= rect.top
+                && pt.y < rect.bottom;
+
+            Some(WindowCursorSample {
+                inside,
+                logical_x: (pt.x as f64) / scale,
+                logical_y: (pt.y as f64) / scale,
+                lbutton_down,
+            })
+        }
+    }
+
     pub fn apply_windows_effects(
         window: &WebviewWindow,
         appearance: &ResolvedAppearance,
+        suppress_acrylic: bool,
     ) -> WindowEffectState {
         let os = windows_version::OsVersion::current();
         let is_win11 = os.build >= 22000;
@@ -119,9 +223,10 @@ mod win32 {
         };
         let hwnd: HWND = raw_hwnd.0 as HWND;
 
-        let use_native_acrylic = is_glass_theme(&appearance.theme)
+        let wants_native_acrylic = is_glass_theme(&appearance.theme)
             && appearance.backdrop_mode == BackdropMode::Acrylic
             && has_swca;
+        let use_native_acrylic = wants_native_acrylic && !suppress_acrylic;
 
         // 1. Always disable Win11 DWMWA_SYSTEMBACKDROP_TYPE so Windows never overrides SWCA
         //    with focus-dependent acrylic (which turns solid opaque whenever the widget loses focus).
@@ -142,11 +247,9 @@ mod win32 {
         // 2. Align OS window corner clip with CSS border-radius and strip the extra Win11 DWM
         //    outer border line so the widget's CSS border stays uniform on all four edges.
         if is_win11 {
-            let corner_pref = match (appearance.corner_style, use_native_acrylic) {
+            let corner_pref = match (appearance.corner_style, wants_native_acrylic) {
                 (CornerStyle::Square, _) => DWMWCP_DONOTROUND,
                 (CornerStyle::Rounded, true) => DWMWCP_ROUND,
-                // When native acrylic is off (PureGlass, TransparentGlow, or solid theme), keep HWND
-                // unclipped so transparent WebView2 renders crisp anti-aliased CSS border-radius.
                 (CornerStyle::Rounded, false) => DWMWCP_DONOTROUND,
             };
             let no_border = DWMWA_COLOR_NONE;
@@ -173,13 +276,18 @@ mod win32 {
         if has_swca {
             if use_native_acrylic {
                 // Keep SWCA tint alpha at 1 (minimum required for acrylic blur pipeline) so CSS
-                // `--surface-shell` & `--glass-opacity` remain the single source of truth for tint.
-                let tint = match appearance.theme.as_str() {
-                    "win7-aero" => (18u8, 46u8, 80u8, 1u8),
-                    "macos-vibrancy" => (26u8, 33u8, 49u8, 1u8),
-                    _ => (20u8, 26u8, 36u8, 1u8),
-                };
-                set_swca_accent(hwnd, ACCENT_ENABLE_ACRYLICBLURBEHIND, Some(tint));
+                // `--surface-shell` & `--glass-opacity` remain the single source of truth for tint,
+                // while aligning the RGB hint with any user-selected custom glass background color.
+                let (r, g, b) = appearance
+                    .glass_bg_color
+                    .as_deref()
+                    .and_then(parse_hex_rgb)
+                    .unwrap_or_else(|| match appearance.theme.as_str() {
+                        "win7-aero" => (18u8, 46u8, 80u8),
+                        "macos-vibrancy" => (26u8, 33u8, 49u8),
+                        _ => (20u8, 26u8, 36u8),
+                    });
+                set_swca_accent(hwnd, ACCENT_ENABLE_ACRYLICBLURBEHIND, Some((r, g, b, 1u8)));
             } else {
                 set_swca_accent(hwnd, ACCENT_DISABLED, None);
             }
@@ -188,7 +296,7 @@ mod win32 {
         let native_corner_radius_px = match appearance.corner_style {
             CornerStyle::Square => Some(0),
             CornerStyle::Rounded => {
-                if use_native_acrylic {
+                if wants_native_acrylic {
                     // Win11 DWMWCP_ROUND clips at 8px; Win10 SWCA has no native rounded clip -> 0px
                     Some(if is_win11 { 8 } else { 0 })
                 } else {
@@ -273,5 +381,18 @@ mod macos {
             },
             supports_native_round: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_hex_rgb;
+
+    #[test]
+    fn parses_six_and_three_digit_hex_colors() {
+        assert_eq!(parse_hex_rgb("#141e30"), Some((20, 30, 48)));
+        assert_eq!(parse_hex_rgb("60CDFF"), Some((96, 205, 255)));
+        assert_eq!(parse_hex_rgb("#fff"), Some((255, 255, 255)));
+        assert_eq!(parse_hex_rgb("invalid"), None);
     }
 }

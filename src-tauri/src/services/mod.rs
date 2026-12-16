@@ -5,4 +5,5 @@ pub mod config_store;
 pub mod cwa_client;
 pub mod geolocation;
 pub mod taiwan_geo;
+pub mod updater_service;
 pub mod window_effects;

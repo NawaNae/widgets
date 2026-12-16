@@ -1,17 +1,28 @@
 pub mod calendar_controller;
 pub mod settings_controller;
+pub mod update_controller;
 pub mod weather_controller;
 pub mod window_controller;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock as StdRwLock};
 
 use reqwest::Client;
 use tokio::sync::RwLock;
 
-use crate::models::SuiteConfig;
+use crate::models::{InteractiveRect, SuiteConfig, UpdateCheckResult};
 use crate::services::aqi_client::AqiClient;
 use crate::services::calendar_client::CalendarClient;
 use crate::services::cwa_client::CwaClient;
+
+/// Per-window interactive bounding boxes reported by the View so hover-fade mode
+/// keeps buttons & drag handles clickable while non-button faded areas pass clicks through.
+#[derive(Debug, Clone, Default)]
+pub struct HoverZoneState {
+    pub rects: Vec<InteractiveRect>,
+    /// True while a settings sheet, modal, or picker overlay is open (temporarily pauses hover-fade).
+    pub paused: bool,
+}
 
 /// Shared application state injected into Tauri controllers.
 pub struct AppState {
@@ -20,4 +31,6 @@ pub struct AppState {
     pub aqi: AqiClient,
     pub calendar: CalendarClient,
     pub config: Arc<RwLock<SuiteConfig>>,
+    pub hover_zones: Arc<StdRwLock<HashMap<String, HoverZoneState>>>,
+    pub latest_update: Arc<RwLock<Option<UpdateCheckResult>>>,
 }

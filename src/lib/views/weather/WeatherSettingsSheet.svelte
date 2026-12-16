@@ -47,10 +47,15 @@
           backdropMode: weatherConfig.overrides.backdropMode ?? globalSettings.backdropMode,
           cornerStyle: weatherConfig.overrides.cornerStyle ?? globalSettings.cornerStyle,
           glassOpacity: weatherConfig.overrides.glassOpacity ?? globalSettings.glassOpacity,
+          glassBgColor: weatherConfig.overrides.glassBgColor ?? globalSettings.glassBgColor ?? null,
+          accentPrimary: weatherConfig.overrides.accentPrimary ?? globalSettings.accentPrimary ?? null,
+          accentSecondary: weatherConfig.overrides.accentSecondary ?? globalSettings.accentSecondary ?? null,
           glowColor: weatherConfig.overrides.glowColor ?? globalSettings.glowColor,
           glowStrength: weatherConfig.overrides.glowStrength ?? globalSettings.glowStrength,
           widgetScale: weatherConfig.overrides.widgetScale ?? globalSettings.widgetScale,
           fontScale: weatherConfig.overrides.fontScale ?? globalSettings.fontScale,
+          hoverFadeEnabled: weatherConfig.overrides.hoverFadeEnabled ?? globalSettings.hoverFadeEnabled,
+          hoverFadeOpacity: weatherConfig.overrides.hoverFadeOpacity ?? globalSettings.hoverFadeOpacity,
           alwaysOnTop: weatherConfig.overrides.alwaysOnTop ?? globalSettings.alwaysOnTop,
         }
       : { ...weatherConfig.overrides, enabled: false };
@@ -154,6 +159,21 @@
       <!-- Weather-Specific Settings -->
       <div class="group-label">氣象與預報顯示</div>
       <div class="settings-group card-surface">
+        <label class="switch-row">
+          <div class="row-copy">
+            <span class="row-title">顯示下方預報區塊（逐時 / 7日）</span>
+            <span class="row-sub">關閉時隱藏預報分頁並自動縮小視窗高度</span>
+          </div>
+          <span class="ios-switch" class:on={weatherConfig.showForecast}>
+            <input
+              type="checkbox"
+              checked={weatherConfig.showForecast}
+              onchange={(e) => onUpdateWeather({ showForecast: e.currentTarget.checked })}
+            />
+            <span class="thumb"></span>
+          </span>
+        </label>
+
         <label class="switch-row">
           <div class="row-copy">
             <span class="row-title">顯示逐時溫度曲線</span>

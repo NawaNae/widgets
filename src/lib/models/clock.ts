@@ -1,4 +1,5 @@
-import type { ClockStyle } from './settings';
+import type { CalendarDayInfo } from './calendar';
+import type { AlarmItem, AmPmStyle, ClockStyle } from './settings';
 
 export interface ClockStyleMeta {
   id: ClockStyle;
@@ -63,21 +64,66 @@ export function resolveClockFontCss(fontFamily: string): string {
   return fontFamily.trim() ? `'${fontFamily}', system-ui, sans-serif` : CLOCK_FONT_OPTIONS[0].css;
 }
 
-export const CLOCK_FORMAT_PRESETS: Array<{ label: string; timeFormat: string; dateFormat: string }> = [
-  { label: '24小時 (含秒)', timeFormat: 'HH:mm:ss', dateFormat: 'yyyy/MM/dd dddd' },
-  { label: '24小時 (極簡)', timeFormat: 'HH:mm', dateFormat: 'MM月dd日 ddd' },
-  { label: '12小時 (上午/下午)', timeFormat: 'tt hh:mm:ss', dateFormat: 'yyyy/MM/dd dddd' },
-  { label: '單行完整 (WPF 預設)', timeFormat: 'F', dateFormat: '' },
+export const CLOCK_FORMAT_PRESETS: Array<{
+  label: string;
+  timeFormat: string;
+  dateFormat: string;
+  use24Hour: boolean;
+  showAmPm: boolean;
+  amPmStyle: AmPmStyle;
+}> = [
+  {
+    label: '24小時 (含秒)',
+    timeFormat: 'HH:mm:ss',
+    dateFormat: 'yyyy/MM/dd dddd',
+    use24Hour: true,
+    showAmPm: false,
+    amPmStyle: 'en',
+  },
+  {
+    label: '24小時 (極簡)',
+    timeFormat: 'HH:mm',
+    dateFormat: 'MM月dd日 ddd',
+    use24Hour: true,
+    showAmPm: false,
+    amPmStyle: 'en',
+  },
+  {
+    label: '12小時 (AM/PM)',
+    timeFormat: 'hh:mm:ss TT',
+    dateFormat: 'yyyy/MM/dd dddd',
+    use24Hour: false,
+    showAmPm: true,
+    amPmStyle: 'en',
+  },
+  {
+    label: '12小時 (上午/下午)',
+    timeFormat: 'tt hh:mm:ss',
+    dateFormat: 'yyyy/MM/dd dddd',
+    use24Hour: false,
+    showAmPm: true,
+    amPmStyle: 'zh',
+  },
 ];
 
 const WEEK_SHORT = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
 const WEEK_LONG = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
+export function getAmPmLabel(date: Date, style: AmPmStyle = 'en'): string {
+  const isAm = date.getHours() < 12;
+  if (style === 'zh') return isAm ? '上午' : '下午';
+  return isAm ? 'AM' : 'PM';
+}
+
 /**
  * Formats a Date using WPF-Desktop-Clock compatible format tokens:
- *   yyyy, MM, dd, dddd, ddd, HH, hh, mm, ss, tt, F, f
+ *   yyyy, MM, dd, dddd, ddd, HH, hh, mm, ss, TT (AM/PM), tt (上午/下午), F, f
  */
-export function formatClockPattern(date: Date, rawPattern: string): string {
+export function formatClockPattern(
+  date: Date,
+  rawPattern: string,
+  options?: { use24Hour?: boolean; showAmPm?: boolean; amPmStyle?: AmPmStyle },
+): string {
   const trimmed = rawPattern.trim();
   const y = date.getFullYear();
   const mo = String(date.getMonth() + 1).padStart(2, '0');
@@ -88,21 +134,29 @@ export function formatClockPattern(date: Date, rawPattern: string): string {
   const hh = String(h12).padStart(2, '0');
   const mm = String(date.getMinutes()).padStart(2, '0');
   const ss = String(date.getSeconds()).padStart(2, '0');
-  const tt = h24 < 12 ? '上午' : '下午';
+  const amPmEn = h24 < 12 ? 'AM' : 'PM';
+  const amPmZh = h24 < 12 ? '上午' : '下午';
   const dow = date.getDay();
 
   if (!trimmed) {
-    return `${y}/${mo}/${d} ${tt} ${hh}:${mm}:${ss}`;
+    return `${y}/${mo}/${d} ${amPmZh} ${hh}:${mm}:${ss}`;
   }
   if (trimmed === 'f') {
-    return `${y}/${mo}/${d} ${tt} ${hh}:${mm}`;
+    return `${y}/${mo}/${d} ${amPmZh} ${hh}:${mm}`;
   }
   if (trimmed === 'F') {
-    return `${y}/${mo}/${d} ${tt} ${hh}:${mm}:${ss}`;
+    return `${y}/${mo}/${d} ${amPmZh} ${hh}:${mm}:${ss}`;
   }
 
-  return trimmed.replace(
-    /yyyy|dddd|ddd|MM|dd|HH|hh|mm|ss|tt/g,
+  let effectivePattern = trimmed;
+  if (options?.use24Hour === true) {
+    effectivePattern = effectivePattern.replace(/\bhh\b/g, 'HH');
+  } else if (options?.use24Hour === false) {
+    effectivePattern = effectivePattern.replace(/\bHH\b/g, 'hh');
+  }
+
+  let out = effectivePattern.replace(
+    /yyyy|dddd|ddd|MM|dd|HH|hh|mm|ss|TT|tt/g,
     (token) => {
       switch (token) {
         case 'yyyy':
@@ -123,13 +177,21 @@ export function formatClockPattern(date: Date, rawPattern: string): string {
           return mm;
         case 'ss':
           return ss;
+        case 'TT':
+          return amPmEn;
         case 'tt':
-          return tt;
+          return options?.amPmStyle === 'en' ? amPmEn : amPmZh;
         default:
           return token;
       }
     },
   );
+
+  // If caller explicitly disabled AM/PM, strip redundant AM/PM/上午/下午 tokens
+  if (options?.showAmPm === false) {
+    out = out.replace(/\b(AM|PM)\b/g, '').replace(/(上午|下午)/g, '').replace(/\s{2,}/g, ' ').trim();
+  }
+  return out;
 }
 
 /** Convert hex color (`#rrggbb`) + alpha (`0..1`) into `rgba(r, g, b, a)`. */
@@ -163,4 +225,131 @@ export function computeDirectionalShadow(
   const dx = Math.cos(rad) * depthPx;
   const dy = Math.sin(rad) * depthPx;
   return `${dx.toFixed(1)}px ${dy.toFixed(1)}px ${blurPx.toFixed(1)}px ${color}`;
+}
+
+// ── Alarm / Stopwatch / Countdown Domain Helpers ─────────────────────────────
+
+export const WEEKDAY_PILLS: Array<{ dow: number; label: string }> = [
+  { dow: 1, label: '一' },
+  { dow: 2, label: '二' },
+  { dow: 3, label: '三' },
+  { dow: 4, label: '四' },
+  { dow: 5, label: '五' },
+  { dow: 6, label: '六' },
+  { dow: 0, label: '日' },
+];
+
+export function formatAlarmTime(
+  hour: number,
+  minute: number,
+  use24Hour: boolean,
+  amPmStyle: AmPmStyle = 'en',
+): { main: string; tag: string } {
+  const mm = String(minute).padStart(2, '0');
+  if (use24Hour) {
+    return { main: `${String(hour).padStart(2, '0')}:${mm}`, tag: '' };
+  }
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  const tag = amPmStyle === 'zh' ? (hour < 12 ? '上午' : '下午') : hour < 12 ? 'AM' : 'PM';
+  return { main: `${String(h12).padStart(2, '0')}:${mm}`, tag };
+}
+
+export function describeAlarmSchedule(alarm: AlarmItem): string {
+  let base = '';
+  switch (alarm.repeatMode) {
+    case 'once':
+      base = '單次';
+      break;
+    case 'daily':
+      base = '每天';
+      break;
+    case 'weekdays':
+      base = '平日 (一～五)';
+      break;
+    case 'weekends':
+      base = '假日 (六、日)';
+      break;
+    case 'custom': {
+      const days = WEEKDAY_PILLS.filter((w) => alarm.customDays.includes(w.dow)).map(
+        (w) => `週${w.label}`,
+      );
+      base = days.length === 7 ? '每天' : days.length > 0 ? days.join('、') : '單次';
+      break;
+    }
+  }
+  if (alarm.skipTaiwanHolidays) {
+    return alarm.includeMakeupWorkdays ? `${base} · 避開國定假日(補班照響)` : `${base} · 避開國定假日`;
+  }
+  return base;
+}
+
+/**
+ * Determine whether `alarm` should ring at `date`, taking Taiwan government holidays
+ * and makeup workdays (補行上班日) into account.
+ */
+export function shouldAlarmTriggerAt(
+  alarm: AlarmItem,
+  date: Date,
+  calendarMap: Map<string, CalendarDayInfo>,
+): boolean {
+  if (!alarm.enabled) return false;
+  if (date.getHours() !== alarm.hour || date.getMinutes() !== alarm.minute) return false;
+
+  const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate(),
+  ).padStart(2, '0')}`;
+  const dow = date.getDay();
+  const calDay = calendarMap.get(iso);
+
+  const isNamedTaiwanHoliday = Boolean(
+    calDay && calDay.isHoliday && !calDay.isMakeupWorkday && (calDay.description.trim().length > 0 || (dow >= 1 && dow <= 5)),
+  );
+  const isMakeupWorkday = Boolean(calDay && calDay.isMakeupWorkday);
+
+  // Skip Taiwan national holidays when configured
+  if (alarm.skipTaiwanHolidays && isNamedTaiwanHoliday) {
+    return false;
+  }
+
+  // If this Saturday is a Taiwan makeup workday and user enabled includeMakeupWorkdays for weekday/custom-weekday alarms
+  if (alarm.skipTaiwanHolidays && alarm.includeMakeupWorkdays && isMakeupWorkday) {
+    if (alarm.repeatMode === 'weekdays') return true;
+    if (alarm.repeatMode === 'weekends') return false;
+  }
+
+  switch (alarm.repeatMode) {
+    case 'once':
+    case 'daily':
+      return true;
+    case 'weekdays':
+      return dow >= 1 && dow <= 5;
+    case 'weekends':
+      return dow === 0 || dow === 6;
+    case 'custom':
+      return alarm.customDays.length === 0 ? true : alarm.customDays.includes(dow);
+    default:
+      return false;
+  }
+}
+
+export function formatStopwatchMs(ms: number): string {
+  const safe = Math.max(0, Math.floor(ms));
+  const totalSec = Math.floor(safe / 1000);
+  const cs = Math.floor((safe % 1000) / 10);
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const base = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+  return hrs > 0 ? `${String(hrs).padStart(2, '0')}:${base}` : base;
+}
+
+export function formatCountdownSecs(totalSecs: number): string {
+  const safe = Math.max(0, Math.ceil(totalSecs));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) {
+    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }

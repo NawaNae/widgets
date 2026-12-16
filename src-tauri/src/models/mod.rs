@@ -1,13 +1,16 @@
 pub mod calendar;
 pub mod settings;
+pub mod updater;
 pub mod weather;
 
 pub use calendar::{CalendarDayInfo, CalendarYearData};
 pub use settings::{
-    AppearanceOverrides, BackdropMode, CalendarWidgetConfig, ClockStyle, ClockWidgetConfig,
-    CornerStyle, GlobalSettings, ResolvedAppearance, SuiteConfig, WeatherWidgetConfig,
+    AlarmItem, AppearanceOverrides, BackdropMode, CalendarWidgetConfig, ClockStyle,
+    ClockWidgetConfig, CornerStyle, CountdownItem, GlobalSettings, InteractiveRect,
+    ResolvedAppearance, StopwatchItem, SuiteConfig, UpdateSettings, WeatherWidgetConfig,
     WindowEffectState,
 };
+pub use updater::{ReleaseAssetInfo, UpdateApplyResult, UpdateCheckResult};
 pub use weather::{
     AqiInfo, CurrentWeather, DailyPoint, DetectedLocation, HourlyPoint, TownshipInfo,
     WeatherAlert, WeatherBundle,

@@ -1,6 +1,10 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import {
+    createHoverZoneReporter,
+    type HoverZoneReporter,
+  } from '../../controllers/hoverFade';
+  import {
     applyWindowAppearance,
     getSuiteConfig,
     getVisibleWidgets,
@@ -15,6 +19,7 @@
     setWidgetAlwaysOnTop,
     setWidgetVisible,
   } from '../../controllers/ipc';
+  import { buildAppearanceRootStyle } from '../../models/appearance';
   import {
     DEFAULT_SUITE_CONFIG,
     resolveAppearance,
@@ -47,6 +52,7 @@
   let activeTab = $state<ActiveTab>('hourly');
   let showLocation = $state(false);
   let showSettings = $state(false);
+  let hoverFaded = $state(false);
   let visibleWidgets = $state<string[]>(['weather']);
   let activeAlertModal = $state<{ open: boolean; alert: WeatherAlert | null }>({
     open: false,
@@ -59,9 +65,12 @@
   let contentMeasureEl = $state<HTMLElement | null>(null);
   let footerEl = $state<HTMLElement | null>(null);
   let viewportWidth = $state(BASE_WIDTH);
+  let hoverReporter: HoverZoneReporter | null = null;
 
   const weather = $derived(suiteConfig.weather);
+  const showForecast = $derived(weather.showForecast ?? true);
   const appearance = $derived(resolveAppearance(suiteConfig.global, suiteConfig.weather.overrides));
+  const isModalOpen = $derived(showSettings || showLocation || activeAlertModal.open);
 
   const effectiveUiScale = $derived(() => {
     const target = appearance.widgetScale;
@@ -72,11 +81,19 @@
     return Math.max(0.68, Math.min(1.25, clamped));
   });
 
-  const nativeRadiusCss = $derived(
-    effectState.nativeCornerRadiusPx !== null
-      ? `--native-radius-shell: ${effectState.nativeCornerRadiusPx}px;`
-      : '',
-  );
+  const rootStyle = $derived(buildAppearanceRootStyle(appearance, effectState));
+
+  $effect(() => {
+    const paused = isModalOpen;
+    void appearance.hoverFadeEnabled;
+    void showForecast;
+    void activeTab;
+    void bundle;
+    hoverReporter?.sync(paused);
+    if (!appearance.hoverFadeEnabled) {
+      hoverFaded = false;
+    }
+  });
 
   async function refreshWeather(force = false) {
     loading = true;
@@ -95,10 +112,13 @@
     if (showSettings || showLocation || activeAlertModal.open) {
       return 540;
     }
-    if (activeTab === 'daily') {
-      return 526;
+    if (!showForecast) {
+      return weather.showExtraMetrics ? 198 : 142;
     }
-    const base = weather.showExtraMetrics ? 372 : 308;
+    if (activeTab === 'daily') {
+      return 492;
+    }
+    const base = weather.showExtraMetrics ? 338 : 276;
     return weather.showHourlyChart ? base + 34 : base;
   }
 
@@ -118,7 +138,7 @@
       // Normalize measured heights against current zoom so we get unscaled logical pixels
       const z = effectiveUiScale() || 1;
       const measured = Math.ceil(headerH / z + contentH + footerH + 2);
-      if (measured >= 220 && measured <= 680) {
+      if (measured >= 110 && measured <= 680) {
         targetH = measured;
       }
     }
@@ -175,6 +195,10 @@
 
   function toggleHourlyChart() {
     void updateWeatherConfig({ showHourlyChart: !weather.showHourlyChart });
+  }
+
+  function toggleForecast() {
+    void updateWeatherConfig({ showForecast: !showForecast });
   }
 
   function openSettings() {
@@ -237,17 +261,27 @@
       ro.observe(rootEl);
     }
 
+    hoverReporter = createHoverZoneReporter(
+      () => shellEl,
+      () => isModalOpen,
+    );
+    hoverReporter.sync(isModalOpen);
+
     (async () => {
       suiteConfig = await getSuiteConfig();
       visibleWidgets = await getVisibleWidgets();
       effectState = await applyWindowAppearance('weather');
       syncWindowSize();
+      hoverReporter?.sync(isModalOpen);
       await refreshWeather(false);
 
       cleanupEvents = await listenSuiteEvents({
         onConfigUpdated: (updated) => {
           const prevScale = appearance.widgetScale;
           const prevFont = appearance.fontScale;
+          const prevForecast = weather.showForecast;
+          const prevExtra = weather.showExtraMetrics;
+          const prevChart = weather.showHourlyChart;
           suiteConfig = updated;
           void applyWindowAppearance('weather').then((st) => {
             effectState = st;
@@ -255,16 +289,23 @@
           const nextApp = resolveAppearance(updated.global, updated.weather.overrides);
           if (
             Math.abs(nextApp.widgetScale - prevScale) > 0.001 ||
-            Math.abs(nextApp.fontScale - prevFont) > 0.001
+            Math.abs(nextApp.fontScale - prevFont) > 0.001 ||
+            updated.weather.showForecast !== prevForecast ||
+            updated.weather.showExtraMetrics !== prevExtra ||
+            updated.weather.showHourlyChart !== prevChart
           ) {
             void syncWindowSize();
           }
+          hoverReporter?.sync(isModalOpen);
         },
         onWidgetsVisibilityChanged: (ids) => {
           visibleWidgets = ids;
         },
         onTrayRefresh: () => void refreshWeather(true),
         onTrayTogglePin: () => void handleTogglePin(),
+        onHoverFadeChanged: (hovered) => {
+          hoverFaded = hovered;
+        },
       });
 
       timer = setInterval(
@@ -274,6 +315,8 @@
     })();
 
     return () => {
+      hoverReporter?.destroy();
+      hoverReporter = null;
       ro?.disconnect();
       cleanupEvents?.();
       if (timer) clearInterval(timer);
@@ -288,12 +331,24 @@
   class="widget-root theme-{appearance.theme}"
   class:backdrop-transparent-glow={appearance.backdropMode === 'transparent-glow'}
   class:browser-stage={inBrowserPreview}
-  style="--font-scale: {appearance.fontScale}; --glass-opacity: {appearance.glassOpacity}; --glow-color: {appearance.glowColor}; --glow-strength: {appearance.glowStrength}; {nativeRadiusCss}"
+  style={rootStyle}
 >
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     bind:this={shellEl}
     class="widget-shell"
+    class:hover-faded={appearance.hoverFadeEnabled && hoverFaded && !isModalOpen}
     style="zoom: {effectiveUiScale()}; {inBrowserPreview ? `width: ${BASE_WIDTH}px; height: ${computeTargetHeight()}px;` : ''}"
+    onmouseenter={() => {
+      if (inBrowserPreview && appearance.hoverFadeEnabled && !isModalOpen) {
+        hoverFaded = true;
+      }
+    }}
+    onmouseleave={() => {
+      if (inBrowserPreview) {
+        hoverFaded = false;
+      }
+    }}
   >
     <div class="sheen-layer" aria-hidden="true"></div>
 
@@ -304,6 +359,7 @@
         alerts={bundle?.alerts ?? []}
         allActiveAlerts={bundle?.allActiveAlerts ?? []}
         alwaysOnTop={appearance.alwaysOnTop}
+        hoverFadeEnabled={appearance.hoverFadeEnabled}
         {loading}
         onOpenLocation={openLocation}
         onSelectAlert={(a) => openAlertDetail(a)}
@@ -319,14 +375,19 @@
       <div class="content-measure" bind:this={contentMeasureEl}>
       {#if errorMsg && !bundle}
         <div class="error-box card-surface">
-          <div class="t-body">無法取得氣象資料</div>
-          <div class="t-caption">{errorMsg}</div>
-          <button type="button" class="retry-btn" onclick={() => refreshWeather(true)}>
+          <div class="t-body hover-fade-layer">無法取得氣象資料</div>
+          <div class="t-caption hover-fade-layer">{errorMsg}</div>
+          <button
+            type="button"
+            class="retry-btn"
+            data-hover-keep="true"
+            onclick={() => refreshWeather(true)}
+          >
             重新連線
           </button>
         </div>
       {:else if !bundle}
-        <div class="skeleton-wrap">
+        <div class="skeleton-wrap hover-fade-layer">
           <div class="sk-hero"></div>
           <div class="sk-grid">
             <div class="sk-box"></div>
@@ -342,78 +403,109 @@
           aqi={bundle.aqi}
           showExtraMetrics={weather.showExtraMetrics}
           onOpenAqiUrl={(u) => void openExternalUrl(u)}
+          onAqiExpandToggle={() => void syncWindowSize()}
         />
 
-        <!-- Streamlined 2-Tab Bar + Inline Curve Toggle -->
-        <div class="tab-bar-wrap">
-          <div class="tab-bar" role="tablist" aria-label="預報檢視模式">
+        {#if showForecast}
+          <!-- Streamlined 2-Tab Bar + Inline Curve Toggle + Collapse Forecast -->
+          <div class="tab-bar-wrap">
+            <div class="tab-bar" role="tablist" aria-label="預報檢視模式">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'hourly'}
+                class="tab-pill"
+                class:active={activeTab === 'hourly'}
+                data-hover-keep="true"
+                onclick={() => setTab('hourly')}
+              >
+                逐時預報
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'daily'}
+                class="tab-pill"
+                class:active={activeTab === 'daily'}
+                data-hover-keep="true"
+                onclick={() => setTab('daily')}
+              >
+                7日預報
+              </button>
+            </div>
+
+            {#if activeTab === 'hourly'}
+              <button
+                type="button"
+                class="curve-toggle"
+                class:active={weather.showHourlyChart}
+                data-hover-keep="true"
+                onclick={toggleHourlyChart}
+                aria-pressed={weather.showHourlyChart}
+                title={weather.showHourlyChart ? '隱藏溫度趨勢曲線' : '顯示溫度趨勢曲線'}
+              >
+                <svg viewBox="0 0 16 12" width="13" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                  <path d="M1.5 9.5 C4.5 9.5, 5 2.5, 8 4.5 C11 6.5, 11.5 2, 14.5 2.5" />
+                </svg>
+                <span>曲線</span>
+              </button>
+            {/if}
+
             <button
               type="button"
-              role="tab"
-              aria-selected={activeTab === 'hourly'}
-              class="tab-pill"
-              class:active={activeTab === 'hourly'}
-              onclick={() => setTab('hourly')}
+              class="collapse-forecast-btn"
+              data-hover-keep="true"
+              onclick={toggleForecast}
+              title="收合下方預報區塊"
+              aria-label="收合下方預報區塊"
             >
-              逐時預報
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'daily'}
-              class="tab-pill"
-              class:active={activeTab === 'daily'}
-              onclick={() => setTab('daily')}
-            >
-              7日預報
+              ▴
             </button>
           </div>
 
-          {#if activeTab === 'hourly'}
-            <button
-              type="button"
-              class="curve-toggle"
-              class:active={weather.showHourlyChart}
-              onclick={toggleHourlyChart}
-              aria-pressed={weather.showHourlyChart}
-              title={weather.showHourlyChart ? '隱藏溫度趨勢曲線' : '顯示溫度趨勢曲線'}
-            >
-              <svg viewBox="0 0 16 12" width="13" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-                <path d="M1.5 9.5 C4.5 9.5, 5 2.5, 8 4.5 C11 6.5, 11.5 2, 14.5 2.5" />
-              </svg>
-              <span>曲線</span>
-            </button>
-          {/if}
-        </div>
-
-        <div class="forecast-section">
-          {#if activeTab === 'hourly'}
-            <HourlyForecast hourly={bundle.hourly} showChart={weather.showHourlyChart} />
-          {:else}
-            <DailyForecast daily={bundle.daily} />
-          {/if}
-        </div>
+          <div class="forecast-section hover-fade-layer">
+            {#if activeTab === 'hourly'}
+              <HourlyForecast hourly={bundle.hourly} showChart={weather.showHourlyChart} />
+            {:else}
+              <DailyForecast daily={bundle.daily} />
+            {/if}
+          </div>
+        {/if}
       {/if}
       </div>
     </div>
 
     <footer class="widget-footer glow-scope" bind:this={footerEl}>
-      <span class="t-caption">
+      <span class="t-caption footer-meta hover-fade-layer">
         {#if bundle}
           更新於 {bundle.updatedAt} · {bundle.current.obsStation ? `測站 ${bundle.current.obsStation}` : '氣象署鄉鎮預報'}
         {:else}
           連線臺灣中央氣象署中...
         {/if}
       </span>
-      {#if bundle && bundle.alerts.length > 0}
-        <button
-          type="button"
-          class="footer-alert-link"
-          onclick={() => openAlertDetail(bundle!.alerts[0])}
-        >
-          {bundle.alerts.length} 則地區特報 ▸
-        </button>
-      {/if}
+      <div class="footer-actions">
+        {#if bundle && bundle.alerts.length > 0}
+          <button
+            type="button"
+            class="footer-alert-link"
+            data-hover-keep="true"
+            onclick={() => openAlertDetail(bundle!.alerts[0])}
+          >
+            {bundle.alerts.length} 則地區特報 ▸
+          </button>
+        {/if}
+        {#if bundle && !showForecast}
+          <button
+            type="button"
+            class="expand-forecast-btn"
+            data-hover-keep="true"
+            onclick={toggleForecast}
+            title="展開逐時 / 7日預報"
+          >
+            預報 ▾
+          </button>
+        {/if}
+      </div>
     </footer>
 
     {#if activeAlertModal.open && bundle}
@@ -569,6 +661,30 @@
     color: var(--accent-primary);
   }
 
+  .collapse-forecast-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    flex-shrink: 0;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-inner);
+    background: var(--surface-card);
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: var(--fs-caption);
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+
+  .collapse-forecast-btn:hover {
+    background: var(--surface-hover);
+    border-color: var(--border-outer);
+    color: var(--text-primary);
+  }
+
   .forecast-section {
     padding: 0 14px 6px;
   }
@@ -579,8 +695,23 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
     padding: 5px 14px 6px;
     border-top: 1px solid var(--border-inner);
+  }
+
+  .footer-meta {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .footer-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
   }
 
   .footer-alert-link {
@@ -591,11 +722,38 @@
     font-size: var(--fs-micro);
     font-weight: 650;
     cursor: pointer;
-    padding: 0;
+    padding: 1px 4px;
+    border-radius: var(--radius-pill);
   }
 
   .footer-alert-link:hover {
     text-decoration: underline;
+  }
+
+  .expand-forecast-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border-inner);
+    background: var(--surface-pill);
+    color: var(--accent-primary);
+    font-family: inherit;
+    font-size: var(--fs-micro);
+    font-weight: 650;
+    cursor: pointer;
+    transition: background 140ms ease, border-color 140ms ease;
+  }
+
+  .expand-forecast-btn:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent-primary);
+  }
+
+  .widget-shell.hover-faded .tab-pill.active {
+    background-color: var(--accent-primary);
+    color: var(--accent-contrast);
   }
 
   .error-box {

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { formatClockPattern } from '../../models/clock';
+  import { formatClockPattern, getAmPmLabel } from '../../models/clock';
+  import type { AmPmStyle } from '../../models/settings';
 
   interface Props {
     now: Date;
@@ -8,7 +9,9 @@
     dateFormat: string;
     ledColor: string;
     glowStrength: number;
-    is12Hour?: boolean;
+    use24Hour?: boolean;
+    showAmPm?: boolean;
+    amPmStyle?: AmPmStyle;
   }
 
   let {
@@ -18,7 +21,9 @@
     dateFormat,
     ledColor,
     glowStrength,
-    is12Hour = false,
+    use24Hour = true,
+    showAmPm = true,
+    amPmStyle = 'en',
   }: Props = $props();
 
   // Segment bitmask: a(top), b(tr), c(br), d(bot), e(bl), f(tl), g(mid)
@@ -49,12 +54,12 @@
   const ALL_SEGS = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
 
   const rawHour = $derived(now.getHours());
-  const displayHour = $derived(is12Hour ? (rawHour % 12 === 0 ? 12 : rawHour % 12) : rawHour);
+  const displayHour = $derived(use24Hour ? rawHour : rawHour % 12 === 0 ? 12 : rawHour % 12);
   const hh = $derived(String(displayHour).padStart(2, '0'));
   const mm = $derived(String(now.getMinutes()).padStart(2, '0'));
   const ss = $derived(String(now.getSeconds()).padStart(2, '0'));
   const colonLit = $derived(now.getMilliseconds() < 550);
-  const ampm = $derived(rawHour < 12 ? 'AM' : 'PM');
+  const ampm = $derived(getAmPmLabel(now, amPmStyle));
   const dateText = $derived(formatClockPattern(now, dateFormat || 'yyyy/MM/dd dddd'));
 
   function isLit(digit: string, seg: string): boolean {
@@ -100,8 +105,10 @@
     {/each}
 
     {#if showSeconds}
-      <div class="sec-group">
-        <span class="ampm-tag">{ampm}</span>
+      <div class="sec-group" class:no-ampm={!showAmPm}>
+        {#if showAmPm}
+          <span class="ampm-tag" class:zh={amPmStyle === 'zh'}>{ampm}</span>
+        {/if}
         <div class="sec-digits">
           {#each [ss[0], ss[1]] as ch}
             <svg class="seg-digit sec" viewBox="0 0 40 72" aria-hidden="true">
@@ -115,6 +122,10 @@
             </svg>
           {/each}
         </div>
+      </div>
+    {:else if showAmPm}
+      <div class="ampm-standalone">
+        <span class="ampm-tag standalone" class:zh={amPmStyle === 'zh'}>{ampm}</span>
       </div>
     {/if}
   </div>
@@ -199,14 +210,41 @@
     margin-left: 4px;
   }
 
+  .sec-group.no-ampm {
+    justify-content: flex-end;
+  }
+
+  .ampm-standalone {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    height: 64px;
+    margin-left: 4px;
+    padding-bottom: 5px;
+  }
+
   .ampm-tag {
     font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.1em;
     color: var(--led-color);
-    opacity: 0.85;
+    opacity: 0.88;
+    white-space: nowrap;
     text-shadow: 0 0 calc(8px * var(--led-glow)) color-mix(in srgb, var(--led-color) 70%, transparent);
+  }
+
+  .ampm-tag.standalone {
+    font-size: 13px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid color-mix(in srgb, var(--led-color) 36%, transparent);
+    background: color-mix(in srgb, var(--led-color) 10%, transparent);
+  }
+
+  .ampm-tag.zh {
+    font-family: var(--font-body);
+    letter-spacing: 0.04em;
   }
 
   .sec-digits {

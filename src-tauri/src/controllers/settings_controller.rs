@@ -2,9 +2,9 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::controllers::window_controller::sync_tray_menu_state;
-use crate::controllers::AppState;
+use crate::controllers::{AppState, HoverZoneState};
 use crate::models::{
-    AppearanceOverrides, CalendarWidgetConfig, ClockWidgetConfig, GlobalSettings,
+    AppearanceOverrides, CalendarWidgetConfig, ClockWidgetConfig, GlobalSettings, InteractiveRect,
     ResolvedAppearance, SuiteConfig, WeatherWidgetConfig, WindowEffectState,
 };
 use crate::services::config_store::persist_suite_config;
@@ -41,7 +41,13 @@ pub fn sync_all_windows_effects(app: &AppHandle, cfg: &SuiteConfig) {
         let resolved = resolve_for_widget(cfg, &label);
         let _ = apply_window_effects(&win, &resolved, is_widget);
         if label == "widget-clock" {
-            let _ = apply_click_through(&win, cfg.clock.click_through);
+            if cfg.clock.click_through {
+                let _ = apply_click_through(&win, true);
+            } else if !resolved.hover_fade_enabled {
+                let _ = apply_click_through(&win, false);
+            }
+        } else if is_widget && !resolved.hover_fade_enabled {
+            let _ = apply_click_through(&win, false);
         }
     }
 }
@@ -249,5 +255,22 @@ pub async fn set_widget_always_on_top(
 
     sync_all_windows_effects(&app, &updated);
     let _ = app.emit(SETTINGS_UPDATED_EVENT, &updated);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_hover_interactive_rects(
+    rects: Vec<InteractiveRect>,
+    paused: bool,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let label = window.label().to_string();
+    if let Ok(mut map) = state.hover_zones.write() {
+        map.insert(label, HoverZoneState { rects, paused });
+    }
+    if paused {
+        let _ = apply_click_through(&window, false);
+    }
     Ok(())
 }
