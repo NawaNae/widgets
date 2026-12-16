@@ -45,10 +45,15 @@
           backdropMode: calendarConfig.overrides.backdropMode ?? globalSettings.backdropMode,
           cornerStyle: calendarConfig.overrides.cornerStyle ?? globalSettings.cornerStyle,
           glassOpacity: calendarConfig.overrides.glassOpacity ?? globalSettings.glassOpacity,
+          glassBgColor: calendarConfig.overrides.glassBgColor ?? globalSettings.glassBgColor ?? null,
+          accentPrimary: calendarConfig.overrides.accentPrimary ?? globalSettings.accentPrimary ?? null,
+          accentSecondary: calendarConfig.overrides.accentSecondary ?? globalSettings.accentSecondary ?? null,
           glowColor: calendarConfig.overrides.glowColor ?? globalSettings.glowColor,
           glowStrength: calendarConfig.overrides.glowStrength ?? globalSettings.glowStrength,
           widgetScale: calendarConfig.overrides.widgetScale ?? globalSettings.widgetScale,
           fontScale: calendarConfig.overrides.fontScale ?? globalSettings.fontScale,
+          hoverFadeEnabled: calendarConfig.overrides.hoverFadeEnabled ?? globalSettings.hoverFadeEnabled,
+          hoverFadeOpacity: calendarConfig.overrides.hoverFadeOpacity ?? globalSettings.hoverFadeOpacity,
           alwaysOnTop: calendarConfig.overrides.alwaysOnTop ?? globalSettings.alwaysOnTop,
         }
       : { ...calendarConfig.overrides, enabled: false };

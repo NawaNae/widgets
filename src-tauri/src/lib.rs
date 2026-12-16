@@ -3,14 +3,15 @@ pub mod models;
 pub mod services;
 pub mod widgets;
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock as StdRwLock};
+use std::time::{Duration, Instant};
 
 use reqwest::Client;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tokio::sync::RwLock;
 
@@ -18,7 +19,11 @@ use crate::controllers::calendar_controller::get_taiwan_calendar_year;
 use crate::controllers::settings_controller::{
     apply_window_appearance, get_suite_config, resolve_for_widget, save_calendar_config,
     save_clock_config, save_global_settings, save_weather_config, set_clock_click_through,
-    set_widget_always_on_top, toggle_clock_click_through_from_tray,
+    set_hover_interactive_rects, set_widget_always_on_top, toggle_clock_click_through_from_tray,
+};
+use crate::controllers::update_controller::{
+    check_for_updates, download_and_install_update, get_app_version, get_cached_update,
+    run_background_update_check,
 };
 use crate::controllers::weather_controller::{
     auto_detect_location, get_weather_bundle, list_counties, list_townships,
@@ -26,21 +31,160 @@ use crate::controllers::weather_controller::{
 use crate::controllers::window_controller::{
     close_current_window, collect_visible_widgets, ensure_settings_center_window,
     ensure_widget_window, get_visible_widgets, hide_to_tray, list_widgets, open_external_url,
-    open_settings_center, open_widget, quit_app, record_open_widget, set_widget_visible,
-    sync_tray_menu_state, toggle_widget, toggle_widget_window, TrayMenuState,
+    open_settings_center, open_settings_center_with_section, open_widget, quit_app,
+    record_open_widget, set_widget_visible, sync_tray_menu_state, toggle_widget,
+    toggle_widget_window, TrayMenuState,
 };
 use crate::controllers::AppState;
 use crate::services::aqi_client::AqiClient;
 use crate::services::calendar_client::CalendarClient;
 use crate::services::config_store::load_suite_config;
 use crate::services::cwa_client::CwaClient;
-use crate::services::window_effects::apply_window_effects;
+use crate::services::updater_service::{cleanup_previous_update_artifacts, current_app_version};
+use crate::services::window_effects::{
+    apply_click_through, apply_window_effects, query_cursor_in_window, set_hover_acrylic_suppressed,
+};
+
+#[derive(Default, Clone, Copy)]
+struct HoverWindowTrack {
+    hovered: bool,
+    ignoring: bool,
+    acrylic_suppressed: bool,
+}
+
+fn spawn_hover_fade_poller(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_millis(33));
+        let mut tracked: HashMap<String, HoverWindowTrack> = HashMap::new();
+
+        loop {
+            interval.tick().await;
+            let state = app.state::<AppState>();
+            let Ok(cfg) = state.config.try_read() else {
+                continue;
+            };
+            let cfg_snapshot = cfg.clone();
+            drop(cfg);
+
+            let zones_snapshot = state
+                .hover_zones
+                .read()
+                .map(|m| m.clone())
+                .unwrap_or_default();
+
+            for (label, win) in app.webview_windows() {
+                if label == "settings-center" {
+                    continue;
+                }
+                let entry = tracked.entry(label.clone()).or_default();
+                let visible = win.is_visible().unwrap_or(false);
+                let resolved = resolve_for_widget(&cfg_snapshot, &label);
+                let full_click_through = label == "widget-clock" && cfg_snapshot.clock.click_through;
+                let zone = zones_snapshot.get(&label);
+                let paused = zone.map(|z| z.paused).unwrap_or(false);
+
+                if !visible || !resolved.hover_fade_enabled || full_click_through || paused {
+                    if entry.hovered {
+                        entry.hovered = false;
+                        let _ = win.emit("hover-fade-changed", false);
+                    }
+                    if entry.acrylic_suppressed {
+                        entry.acrylic_suppressed = false;
+                        set_hover_acrylic_suppressed(&win, &resolved, false);
+                    }
+                    if entry.ignoring {
+                        entry.ignoring = false;
+                        if !full_click_through {
+                            let _ = apply_click_through(&win, false);
+                        }
+                    }
+                    continue;
+                }
+
+                let Some(sample) = query_cursor_in_window(&win) else {
+                    continue;
+                };
+
+                let (next_hovered, next_ignoring) = if !sample.inside {
+                    (false, false)
+                } else if sample.lbutton_down && !entry.ignoring {
+                    // Keep active drags & button presses uninterrupted until mouse release
+                    (entry.hovered, false)
+                } else {
+                    let over_interactive = zone
+                        .map(|z| {
+                            z.rects.iter().any(|r| {
+                                let pad = 3.0;
+                                sample.logical_x >= r.x - pad
+                                    && sample.logical_x <= r.x + r.w + pad
+                                    && sample.logical_y >= r.y - pad
+                                    && sample.logical_y <= r.y + r.h + pad
+                            })
+                        })
+                        .unwrap_or(false);
+
+                    (true, !over_interactive)
+                };
+
+                if next_hovered != entry.hovered {
+                    entry.hovered = next_hovered;
+                    let _ = win.emit("hover-fade-changed", next_hovered);
+                }
+
+                let want_suppress_acrylic = next_hovered;
+                if want_suppress_acrylic != entry.acrylic_suppressed {
+                    entry.acrylic_suppressed = want_suppress_acrylic;
+                    set_hover_acrylic_suppressed(&win, &resolved, want_suppress_acrylic);
+                }
+
+                if next_ignoring != entry.ignoring {
+                    entry.ignoring = next_ignoring;
+                    let _ = apply_click_through(&win, next_ignoring);
+                }
+            }
+        }
+    });
+}
+
+fn spawn_periodic_update_checker(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        // Initial gentle delay so app startup and weather/calendar fetches finish first
+        tokio::time::sleep(Duration::from_secs(18)).await;
+        let mut last_run: Option<Instant> = None;
+
+        loop {
+            let (auto_check, interval_hours) = {
+                let state = app.state::<AppState>();
+                let guard = state.config.read().await;
+                (
+                    guard.global.update.auto_check,
+                    guard.global.update.check_interval_hours.clamp(1, 720),
+                )
+            };
+
+            let due = match last_run {
+                None => true,
+                Some(prev) => prev.elapsed() >= Duration::from_secs(interval_hours as u64 * 3600),
+            };
+
+            if auto_check && due {
+                run_background_update_check(&app).await;
+                last_run = Some(Instant::now());
+            }
+
+            tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+        }
+    });
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    cleanup_previous_update_artifacts();
+
+    let ua = format!("TaiwanWidgetSuite/{} (Desktop)", current_app_version());
     let http = Client::builder()
-        .user_agent("TaiwanWeatherWidget/0.3 (Desktop)")
-        .timeout(Duration::from_secs(15))
+        .user_agent(ua)
+        .timeout(Duration::from_secs(25))
         .build()
         .expect("Failed to initialize HTTP client");
 
@@ -51,6 +195,8 @@ pub fn run() {
         aqi: AqiClient::new(http.clone()),
         calendar: CalendarClient::new(http),
         config: Arc::new(RwLock::new(initial_config.clone())),
+        hover_zones: Arc::new(StdRwLock::new(HashMap::new())),
+        latest_update: Arc::new(RwLock::new(None)),
     };
 
     tauri::Builder::default()
@@ -99,8 +245,16 @@ pub fn run() {
                 }
             }
 
-            // Persistent System Tray menu with live checkmarks for directly toggling all 3 widgets
+            // Persistent System Tray menu with live checkmarks, Global Settings Center, and Updater
             let initial_visible = collect_visible_widgets(app.handle());
+            let settings_i = MenuItem::with_id(
+                app,
+                "settings_center",
+                "總設定中心（外觀・配色・更新）...",
+                true,
+                None::<&str>,
+            )?;
+            let sep0 = PredefinedMenuItem::separator(app)?;
             let toggle_weather_i = CheckMenuItem::with_id(
                 app,
                 "toggle_weather",
@@ -134,27 +288,29 @@ pub fn run() {
                 initial_config.clock.click_through,
                 None::<&str>,
             )?;
-            let settings_i = MenuItem::with_id(
+            let refresh_i =
+                MenuItem::with_id(app, "refresh", "立即更新氣象與日曆", true, None::<&str>)?;
+            let check_update_i = MenuItem::with_id(
                 app,
-                "settings_center",
-                "主設定與小工具管理...",
+                "check_update",
+                format!("檢查更新 (v{})...", current_app_version()),
                 true,
                 None::<&str>,
             )?;
-            let refresh_i =
-                MenuItem::with_id(app, "refresh", "立即更新氣象與日曆", true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
             let quit_i = MenuItem::with_id(app, "quit", "結束程式", true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
                 &[
+                    &settings_i,
+                    &sep0,
                     &toggle_weather_i,
                     &toggle_calendar_i,
                     &toggle_clock_i,
                     &sep1,
                     &clock_touch_i,
-                    &settings_i,
                     &refresh_i,
+                    &check_update_i,
                     &sep2,
                     &quit_i,
                 ],
@@ -169,9 +325,12 @@ pub fn run() {
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&menu)
-                .tooltip("臺灣桌面小工具套件（點擊開關天氣 · 行事曆 · 時鐘）")
+                .tooltip("臺灣桌面小工具套件（右鍵 / 點擊開啟總設定與小工具開關）")
                 .show_menu_on_left_click(true)
                 .on_menu_event(|app, event| match event.id.as_ref() {
+                    "settings_center" => {
+                        let _ = ensure_settings_center_window(app);
+                    }
                     "toggle_weather" => {
                         let _ = toggle_widget_window(app, "weather");
                     }
@@ -184,11 +343,15 @@ pub fn run() {
                     "toggle_clock_click_through" => {
                         toggle_clock_click_through_from_tray(app);
                     }
-                    "settings_center" => {
-                        let _ = ensure_settings_center_window(app);
-                    }
                     "refresh" => {
                         let _ = app.emit("tray-refresh", ());
+                    }
+                    "check_update" => {
+                        let _ = open_settings_center_with_section(app, "updates");
+                        let handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            run_background_update_check(&handle).await;
+                        });
                     }
                     "quit" => {
                         app.exit(0);
@@ -204,6 +367,8 @@ pub fn run() {
             let _tray = tray_builder.build(app)?;
 
             sync_tray_menu_state(app.handle());
+            spawn_hover_fade_poller(app.handle().clone());
+            spawn_periodic_update_checker(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -223,6 +388,12 @@ pub fn run() {
             set_clock_click_through,
             apply_window_appearance,
             set_widget_always_on_top,
+            set_hover_interactive_rects,
+            // Updater controller
+            get_app_version,
+            get_cached_update,
+            check_for_updates,
+            download_and_install_update,
             // Window / suite controller
             list_widgets,
             get_visible_widgets,
