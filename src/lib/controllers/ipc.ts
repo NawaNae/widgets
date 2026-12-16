@@ -389,6 +389,19 @@ export async function toggleWidget(widgetId: string): Promise<boolean> {
   return invoke<boolean>('toggle_widget', { widgetId });
 }
 
+export async function setWidgetVisible(widgetId: string, visible: boolean): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    const cfg = loadPreviewConfig();
+    const set = new Set(cfg.openWidgets);
+    if (visible) set.add(widgetId);
+    else set.delete(widgetId);
+    cfg.openWidgets = Array.from(set);
+    savePreviewConfig(cfg);
+    return cfg.openWidgets;
+  }
+  return invoke<string[]>('set_widget_visible', { widgetId, visible });
+}
+
 export async function openSettingsCenter(): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke<void>('open_settings_center');
@@ -433,6 +446,7 @@ export async function resizeWidgetWindow(width: number, height: number): Promise
 
 export async function listenSuiteEvents(handlers: {
   onConfigUpdated?: (cfg: SuiteConfig) => void;
+  onWidgetsVisibilityChanged?: (visibleIds: string[]) => void;
   onTrayRefresh?: () => void;
   onTrayTogglePin?: () => void;
 }): Promise<() => void> {
@@ -442,6 +456,13 @@ export async function listenSuiteEvents(handlers: {
     unsubs.push(
       await listen<SuiteConfig>('suite-config-updated', (ev) => {
         handlers.onConfigUpdated?.(ev.payload);
+      }),
+    );
+  }
+  if (handlers.onWidgetsVisibilityChanged) {
+    unsubs.push(
+      await listen<string[]>('widgets-visibility-changed', (ev) => {
+        handlers.onWidgetsVisibilityChanged?.(ev.payload);
       }),
     );
   }

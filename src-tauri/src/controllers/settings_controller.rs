@@ -1,6 +1,7 @@
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 
+use crate::controllers::window_controller::sync_tray_menu_state;
 use crate::controllers::AppState;
 use crate::models::{
     AppearanceOverrides, CalendarWidgetConfig, ClockWidgetConfig, GlobalSettings,
@@ -152,6 +153,7 @@ pub async fn save_clock_config(
     if let Some(clock_win) = app.get_webview_window("widget-clock") {
         let _ = apply_click_through(&clock_win, click_through);
     }
+    sync_tray_menu_state(&app);
     let _ = app.emit(SETTINGS_UPDATED_EVENT, &updated);
     Ok(effect_state)
 }
@@ -172,6 +174,7 @@ pub async fn set_clock_click_through(
     if let Some(clock_win) = app.get_webview_window("widget-clock") {
         apply_click_through(&clock_win, enabled)?;
     }
+    sync_tray_menu_state(&app);
     let _ = app.emit(SETTINGS_UPDATED_EVENT, &updated);
     Ok(())
 }
@@ -189,6 +192,7 @@ pub fn toggle_clock_click_through_from_tray(app: &AppHandle) {
         if let Some(clock_win) = app_handle.get_webview_window("widget-clock") {
             let _ = apply_click_through(&clock_win, updated.clock.click_through);
         }
+        sync_tray_menu_state(&app_handle);
         let _ = app_handle.emit(SETTINGS_UPDATED_EVENT, &updated);
     });
 }

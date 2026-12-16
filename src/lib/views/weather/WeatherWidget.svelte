@@ -3,16 +3,17 @@
   import {
     applyWindowAppearance,
     getSuiteConfig,
+    getVisibleWidgets,
     getWeatherBundle,
     hideToTray,
     isTauriRuntime,
     listenSuiteEvents,
     openExternalUrl,
     openSettingsCenter,
-    openWidget,
     resizeWidgetWindow,
     saveWeatherConfig,
     setWidgetAlwaysOnTop,
+    setWidgetVisible,
   } from '../../controllers/ipc';
   import {
     DEFAULT_SUITE_CONFIG,
@@ -46,6 +47,7 @@
   let activeTab = $state<ActiveTab>('hourly');
   let showLocation = $state(false);
   let showSettings = $state(false);
+  let visibleWidgets = $state<string[]>(['weather']);
   let activeAlertModal = $state<{ open: boolean; alert: WeatherAlert | null }>({
     open: false,
     alert: null,
@@ -205,6 +207,10 @@
     syncWindowSize();
   }
 
+  async function handleSetWidgetVisible(widgetId: string, visible: boolean) {
+    visibleWidgets = await setWidgetVisible(widgetId, visible);
+  }
+
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       if (showSettings) closeSettings();
@@ -233,6 +239,7 @@
 
     (async () => {
       suiteConfig = await getSuiteConfig();
+      visibleWidgets = await getVisibleWidgets();
       effectState = await applyWindowAppearance('weather');
       syncWindowSize();
       await refreshWeather(false);
@@ -252,6 +259,9 @@
           ) {
             void syncWindowSize();
           }
+        },
+        onWidgetsVisibilityChanged: (ids) => {
+          visibleWidgets = ids;
         },
         onTrayRefresh: () => void refreshWeather(true),
         onTrayTogglePin: () => void handleTogglePin(),
@@ -430,9 +440,10 @@
       <WeatherSettingsSheet
         globalSettings={suiteConfig.global}
         weatherConfig={suiteConfig.weather}
+        {visibleWidgets}
         onUpdateWeather={(patch) => void updateWeatherConfig(patch)}
         onOpenGlobalCenter={() => void openSettingsCenter()}
-        onOpenWidget={(id) => void openWidget(id)}
+        onSetWidgetVisible={(id, visible) => void handleSetWidgetVisible(id, visible)}
         onClose={closeSettings}
       />
     {/if}

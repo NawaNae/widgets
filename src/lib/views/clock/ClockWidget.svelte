@@ -3,14 +3,15 @@
   import {
     applyWindowAppearance,
     getSuiteConfig,
+    getVisibleWidgets,
     hideToTray,
     isTauriRuntime,
     listenSuiteEvents,
     openSettingsCenter,
-    openWidget,
     resizeWidgetWindow,
     saveClockConfig,
     setWidgetAlwaysOnTop,
+    setWidgetVisible,
     startWindowDrag,
   } from '../../controllers/ipc';
   import {
@@ -41,6 +42,7 @@
   let showControls = $state(false);
   let showSettings = $state(false);
   let isHovering = $state(false);
+  let visibleWidgets = $state<string[]>(['clock']);
 
   const inBrowserPreview = !isTauriRuntime();
   const clock = $derived(suiteConfig.clock);
@@ -233,6 +235,10 @@
     syncWindowSize();
   }
 
+  async function handleSetWidgetVisible(widgetId: string, visible: boolean) {
+    visibleWidgets = await setWidgetVisible(widgetId, visible);
+  }
+
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       if (showSettings) closeSettings();
@@ -285,6 +291,7 @@
 
     (async () => {
       suiteConfig = await getSuiteConfig();
+      visibleWidgets = await getVisibleWidgets();
       effectState = await applyWindowAppearance('clock');
       syncWindowSize();
 
@@ -300,6 +307,9 @@
           if (Math.abs(nextScale - prevScale) > 0.001 || updated.clock.style !== prevStyle) {
             syncWindowSize();
           }
+        },
+        onWidgetsVisibilityChanged: (ids) => {
+          visibleWidgets = ids;
         },
       });
     })();
@@ -498,9 +508,10 @@
       <ClockSettingsSheet
         globalSettings={suiteConfig.global}
         clockConfig={suiteConfig.clock}
+        {visibleWidgets}
         onUpdateClock={(patch) => void updateClockConfig(patch)}
         onOpenGlobalCenter={() => void openSettingsCenter()}
-        onOpenWidget={(id) => void openWidget(id)}
+        onSetWidgetVisible={(id, visible) => void handleSetWidgetVisible(id, visible)}
         onClose={closeSettings}
       />
     {/if}

@@ -4,14 +4,15 @@
     applyWindowAppearance,
     getSuiteConfig,
     getTaiwanCalendarYear,
+    getVisibleWidgets,
     hideToTray,
     isTauriRuntime,
     listenSuiteEvents,
     openSettingsCenter,
-    openWidget,
     resizeWidgetWindow,
     saveCalendarConfig,
     setWidgetAlwaysOnTop,
+    setWidgetVisible,
   } from '../../controllers/ipc';
   import {
     compactHolidayLabel,
@@ -46,6 +47,7 @@
   let yearCache = $state<Record<number, CalendarYearData>>({});
   let loading = $state(false);
   let showSettings = $state(false);
+  let visibleWidgets = $state<string[]>(['calendar']);
 
   let rootEl = $state<HTMLElement | null>(null);
   let shellEl = $state<HTMLElement | null>(null);
@@ -293,6 +295,10 @@
     }
   }
 
+  async function handleSetWidgetVisible(widgetId: string, visible: boolean) {
+    visibleWidgets = await setWidgetVisible(widgetId, visible);
+  }
+
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape' && showSettings) {
       showSettings = false;
@@ -318,6 +324,7 @@
 
     (async () => {
       suiteConfig = await getSuiteConfig();
+      visibleWidgets = await getVisibleWidgets();
       effectState = await applyWindowAppearance('calendar');
       await ensureYearLoaded(viewYear);
       // Preload next year when in Q4 so upcoming holiday countdown crosses New Year smoothly
@@ -341,6 +348,9 @@
           ) {
             void syncWindowSize();
           }
+        },
+        onWidgetsVisibilityChanged: (ids) => {
+          visibleWidgets = ids;
         },
         onTrayRefresh: () => void ensureYearLoaded(viewYear, true),
       });
@@ -538,9 +548,10 @@
       <CalendarSettingsSheet
         globalSettings={suiteConfig.global}
         calendarConfig={suiteConfig.calendar}
+        {visibleWidgets}
         onUpdateCalendar={(patch) => void updateCalendarConfig(patch)}
         onOpenGlobalCenter={() => void openSettingsCenter()}
-        onOpenWidget={(id) => void openWidget(id)}
+        onSetWidgetVisible={(id, visible) => void handleSetWidgetVisible(id, visible)}
         onClose={() => {
           showSettings = false;
           void syncWindowSize();

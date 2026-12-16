@@ -10,7 +10,7 @@
     listenSuiteEvents,
     saveGlobalSettings,
     setClockClickThrough,
-    toggleWidget,
+    setWidgetVisible,
   } from '../../controllers/ipc';
   import {
     DEFAULT_SUITE_CONFIG,
@@ -47,9 +47,8 @@
     effectState = await saveGlobalSettings(nextGlobal);
   }
 
-  async function handleToggleWidget(widgetId: string) {
-    await toggleWidget(widgetId);
-    await refreshVisible();
+  async function handleSetWidgetVisible(widgetId: string, enabled: boolean) {
+    visibleIds = await setWidgetVisible(widgetId, enabled);
   }
 
   async function handleDisableClockClickThrough() {
@@ -78,6 +77,9 @@
           void applyWindowAppearance('settings-center').then((st) => {
             effectState = st;
           });
+        },
+        onWidgetsVisibilityChanged: (ids) => {
+          visibleIds = ids;
         },
       });
     })();
@@ -112,8 +114,8 @@
     </header>
 
     <div class="center-scroll thin-scroll">
-      <!-- Multi-Widget Launcher & Click-Through Recovery -->
-      <div class="group-label">套件小工具管理（三款獨立視窗）</div>
+      <!-- Multi-Widget Direct Switches & Click-Through Recovery -->
+      <div class="group-label">桌面小工具開關（即時顯示 / 隱藏）</div>
       <div class="settings-group card-surface">
         {#each widgets as w (w.id)}
           {@const isVisible = visibleIds.includes(w.id)}
@@ -121,9 +123,12 @@
             <div class="row-copy">
               <div class="widget-title-line">
                 <span class="row-title">{w.title}</span>
-                <span class="status-badge" class:override={hasOverride(w.id)}>
-                  {hasOverride(w.id) ? '獨立覆寫' : '繼承共用'}
+                <span class="status-badge" class:live={isVisible}>
+                  {isVisible ? '顯示中' : '已關閉'}
                 </span>
+                {#if hasOverride(w.id)}
+                  <span class="status-badge override">獨立覆寫</span>
+                {/if}
               </div>
               <span class="row-sub">{w.description}</span>
             </div>
@@ -139,14 +144,15 @@
                   解除穿透
                 </button>
               {/if}
-              <button
-                type="button"
-                class="action-btn"
-                class:active={isVisible}
-                onclick={() => void handleToggleWidget(w.id)}
-              >
-                {isVisible ? '隱藏' : '開啟'}
-              </button>
+              <label class="ios-switch" class:on={isVisible} title={isVisible ? `關閉 ${w.title}` : `開啟 ${w.title}`}>
+                <input
+                  type="checkbox"
+                  checked={isVisible}
+                  aria-label="開關 {w.title}"
+                  onchange={(e) => void handleSetWidgetVisible(w.id, e.currentTarget.checked)}
+                />
+                <span class="thumb"></span>
+              </label>
             </div>
           </div>
         {/each}
@@ -353,6 +359,11 @@
     border-radius: 999px;
     background: var(--surface-pill);
     color: var(--text-muted);
+  }
+
+  .status-badge.live {
+    background: rgba(52, 211, 153, 0.16);
+    color: var(--status-good);
   }
 
   .status-badge.override {

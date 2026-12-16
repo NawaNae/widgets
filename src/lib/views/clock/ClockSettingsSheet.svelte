@@ -15,20 +15,28 @@
   interface Props {
     globalSettings: GlobalSettings;
     clockConfig: ClockWidgetConfig;
+    visibleWidgets: string[];
     onUpdateClock: (patch: Partial<ClockWidgetConfig>) => void;
     onOpenGlobalCenter: () => void;
-    onOpenWidget: (widgetId: string) => void;
+    onSetWidgetVisible: (widgetId: string, visible: boolean) => void;
     onClose: () => void;
   }
 
   let {
     globalSettings,
     clockConfig,
+    visibleWidgets,
     onUpdateClock,
     onOpenGlobalCenter,
-    onOpenWidget,
+    onSetWidgetVisible,
     onClose,
   }: Props = $props();
+
+  const SUITE_WIDGETS = [
+    { id: 'weather', label: '臺灣天氣' },
+    { id: 'calendar', label: '臺灣行事曆' },
+    { id: 'clock', label: '桌面時鐘' },
+  ] as const;
 
   const LED_PRESETS = ['#38f2b8', '#60cdff', '#ffb020', '#ff5c72', '#c084fc', '#f8fafc'];
 
@@ -135,15 +143,21 @@
         <span class="banner-arrow">↗</span>
       </button>
 
+      <div class="group-label">快速開關桌面小工具</div>
       <div class="quick-launch-row">
-        <button type="button" class="quick-launch-btn card-surface" onclick={() => onOpenWidget('weather')}>
-          <span>開啟臺灣天氣</span>
-          <span class="q-arrow">↗</span>
-        </button>
-        <button type="button" class="quick-launch-btn card-surface" onclick={() => onOpenWidget('calendar')}>
-          <span>開啟臺灣行事曆</span>
-          <span class="q-arrow">↗</span>
-        </button>
+        {#each SUITE_WIDGETS as sw (sw.id)}
+          {@const on = visibleWidgets.includes(sw.id)}
+          <button
+            type="button"
+            class="quick-launch-btn card-surface"
+            class:on
+            aria-pressed={on}
+            onclick={() => onSetWidgetVisible(sw.id, !on)}
+          >
+            <span class="q-dot" aria-hidden="true"></span>
+            <span>{sw.label}</span>
+          </button>
+        {/each}
       </div>
 
       <!-- Clock Style Selection -->
@@ -731,29 +745,51 @@
     background: var(--surface-hover);
   }
 
-  .banner-arrow,
-  .q-arrow {
+  .banner-arrow {
     color: var(--accent-primary);
     font-weight: 700;
   }
 
   .quick-launch-row {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 6px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
     flex-shrink: 0;
   }
 
   .quick-launch-btn {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    padding: 7px 10px;
-    color: var(--text-primary);
+    justify-content: center;
+    gap: 5px;
+    padding: 7px 6px;
+    color: var(--text-secondary);
     font-family: inherit;
-    font-size: var(--fs-caption);
+    font-size: var(--fs-micro);
     font-weight: 600;
     cursor: pointer;
+    transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+
+  .quick-launch-btn.on {
+    background: var(--accent-soft);
+    border-color: var(--accent-primary);
+    color: var(--text-primary);
+  }
+
+  .q-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    opacity: 0.45;
+    flex-shrink: 0;
+  }
+
+  .quick-launch-btn.on .q-dot {
+    background: var(--status-good);
+    opacity: 1;
+    box-shadow: 0 0 6px var(--status-good);
   }
 
   .group-label {

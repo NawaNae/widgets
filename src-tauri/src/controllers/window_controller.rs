@@ -1,4 +1,9 @@
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::menu::CheckMenuItem;
+use tauri::window::Color;
+use tauri::{
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent, Wry,
+};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::controllers::settings_controller::{resolve_for_widget, SETTINGS_UPDATED_EVENT};
@@ -8,8 +13,54 @@ use crate::services::window_effects::{apply_click_through, apply_window_effects}
 use crate::widgets::{builtin_widgets, find_widget, WidgetDescriptor};
 
 pub const SETTINGS_CENTER_LABEL: &str = "settings-center";
+pub const WIDGETS_VISIBILITY_EVENT: &str = "widgets-visibility-changed";
 
-fn record_open_widget(app: &AppHandle, widget_id: &str, is_open: bool) {
+/// Managed handles to native system tray checkable menu items so visibility & click-through
+/// stay synchronized regardless of whether toggled from the tray, settings, or window buttons.
+pub struct TrayMenuState {
+    pub weather: CheckMenuItem<Wry>,
+    pub calendar: CheckMenuItem<Wry>,
+    pub clock: CheckMenuItem<Wry>,
+    pub clock_click_through: CheckMenuItem<Wry>,
+}
+
+pub fn collect_visible_widgets(app: &AppHandle) -> Vec<String> {
+    let mut visible = Vec::new();
+    for w in builtin_widgets() {
+        if let Some(win) = app.get_webview_window(&w.window_label) {
+            if win.is_visible().unwrap_or(false) {
+                visible.push(w.id);
+            }
+        }
+    }
+    visible
+}
+
+pub fn sync_tray_menu_state(app: &AppHandle) {
+    let visible = collect_visible_widgets(app);
+    if let Some(tray_state) = app.try_state::<TrayMenuState>() {
+        let _ = tray_state
+            .weather
+            .set_checked(visible.iter().any(|w| w == "weather"));
+        let _ = tray_state
+            .calendar
+            .set_checked(visible.iter().any(|w| w == "calendar"));
+        let _ = tray_state
+            .clock
+            .set_checked(visible.iter().any(|w| w == "clock"));
+
+        if let Some(st) = app.try_state::<AppState>() {
+            if let Ok(cfg) = st.config.try_read() {
+                let _ = tray_state
+                    .clock_click_through
+                    .set_checked(cfg.clock.click_through);
+            }
+        }
+    }
+    let _ = app.emit(WIDGETS_VISIBILITY_EVENT, &visible);
+}
+
+pub fn record_open_widget(app: &AppHandle, widget_id: &str, is_open: bool) {
     let app_handle = app.clone();
     let id = widget_id.to_string();
     tauri::async_runtime::spawn(async move {
@@ -30,6 +81,18 @@ fn record_open_widget(app: &AppHandle, widget_id: &str, is_open: bool) {
     });
 }
 
+fn reapply_widget_effects(app: &AppHandle, win: &WebviewWindow, widget_id: &str) {
+    if let Some(st) = app.try_state::<AppState>() {
+        if let Ok(cfg) = st.config.try_read() {
+            let resolved = resolve_for_widget(&cfg, widget_id);
+            let _ = apply_window_effects(win, &resolved, true);
+            if widget_id == "clock" {
+                let _ = apply_click_through(win, cfg.clock.click_through);
+            }
+        }
+    }
+}
+
 pub fn ensure_widget_window(app: &AppHandle, widget_id: &str) -> Result<(), String> {
     let desc = find_widget(widget_id)
         .ok_or_else(|| format!("找不到小工具：{}", widget_id))?;
@@ -38,7 +101,9 @@ pub fn ensure_widget_window(app: &AppHandle, widget_id: &str) -> Result<(), Stri
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
+        reapply_widget_effects(app, &win, &desc.id);
         record_open_widget(app, &desc.id, true);
+        sync_tray_menu_state(app);
         return Ok(());
     }
 
@@ -55,6 +120,9 @@ pub fn ensure_widget_window(app: &AppHandle, widget_id: &str) -> Result<(), Stri
         _ => (252.0, 196.0, 520.0, 780.0),
     };
 
+    // Explicitly set RGBA(0, 0, 0, 0) background_color so tao's Windows WM_ERASEBKGND
+    // paints transparent black (0x00000000) instead of leaving an opaque white host surface
+    // behind the transparent WebView2 (matching WindowBuilder::with_config for "main").
     let win = WebviewWindowBuilder::new(app, &desc.window_label, url)
         .title(&desc.title)
         .inner_size(desc.default_width, desc.default_height)
@@ -63,21 +131,14 @@ pub fn ensure_widget_window(app: &AppHandle, widget_id: &str) -> Result<(), Stri
         .resizable(true)
         .decorations(false)
         .transparent(true)
+        .background_color(Color(0, 0, 0, 0))
         .shadow(true)
         .skip_taskbar(true)
         .center()
         .build()
         .map_err(|e| format!("開啟 {} 視窗失敗: {}", desc.title, e))?;
 
-    if let Some(st) = app.try_state::<AppState>() {
-        if let Ok(cfg) = st.config.try_read() {
-            let resolved = resolve_for_widget(&cfg, &desc.id);
-            let _ = apply_window_effects(&win, &resolved, true);
-            if desc.id == "clock" {
-                let _ = apply_click_through(&win, cfg.clock.click_through);
-            }
-        }
-    }
+    reapply_widget_effects(app, &win, &desc.id);
 
     let win_clone = win.clone();
     let app_handle = app.clone();
@@ -94,37 +155,49 @@ pub fn ensure_widget_window(app: &AppHandle, widget_id: &str) -> Result<(), Stri
                 api.prevent_close();
                 let _ = win_clone.hide();
                 record_open_widget(&app_handle, &id_clone, false);
+                sync_tray_menu_state(&app_handle);
             }
         }
     });
 
     record_open_widget(app, &desc.id, true);
+    sync_tray_menu_state(app);
     Ok(())
+}
+
+pub fn set_widget_visible_internal(
+    app: &AppHandle,
+    widget_id: &str,
+    visible: bool,
+) -> Result<Vec<String>, String> {
+    let desc = find_widget(widget_id)
+        .ok_or_else(|| format!("找不到小工具：{}", widget_id))?;
+
+    if visible {
+        ensure_widget_window(app, &desc.id)?;
+    } else {
+        if let Some(win) = app.get_webview_window(&desc.window_label) {
+            let _ = win.hide();
+        }
+        record_open_widget(app, &desc.id, false);
+        sync_tray_menu_state(app);
+    }
+
+    Ok(collect_visible_widgets(app))
 }
 
 pub fn toggle_widget_window(app: &AppHandle, widget_id: &str) -> Result<bool, String> {
     let desc = find_widget(widget_id)
         .ok_or_else(|| format!("找不到小工具：{}", widget_id))?;
 
-    if let Some(win) = app.get_webview_window(&desc.window_label) {
-        if win.is_visible().unwrap_or(false) {
-            let _ = win.hide();
-            record_open_widget(app, &desc.id, false);
-            return Ok(false);
-        }
-        let _ = win.show();
-        let _ = win.unminimize();
-        let _ = win.set_focus();
-        record_open_widget(app, &desc.id, true);
-        return Ok(true);
-    }
+    let currently_visible = app
+        .get_webview_window(&desc.window_label)
+        .and_then(|win| win.is_visible().ok())
+        .unwrap_or(false);
 
-    ensure_widget_window(app, &desc.id)?;
-    Ok(true)
-}
-
-pub fn toggle_main_window(app: &AppHandle) {
-    let _ = toggle_widget_window(app, "weather");
+    let next_visible = !currently_visible;
+    set_widget_visible_internal(app, &desc.id, next_visible)?;
+    Ok(next_visible)
 }
 
 pub fn ensure_settings_center_window(app: &AppHandle) -> Result<(), String> {
@@ -138,12 +211,13 @@ pub fn ensure_settings_center_window(app: &AppHandle) -> Result<(), String> {
     let url = WebviewUrl::App("index.html?view=settings-center".into());
     let win = WebviewWindowBuilder::new(app, SETTINGS_CENTER_LABEL, url)
         .title("小工具共用外觀與系統設定")
-        .inner_size(420.0, 600.0)
+        .inner_size(420.0, 620.0)
         .min_inner_size(360.0, 460.0)
         .max_inner_size(540.0, 820.0)
         .resizable(true)
         .decorations(false)
         .transparent(true)
+        .background_color(Color(0, 0, 0, 0))
         .shadow(true)
         .skip_taskbar(true)
         .center()
@@ -167,15 +241,7 @@ pub fn list_widgets() -> Vec<WidgetDescriptor> {
 
 #[tauri::command]
 pub fn get_visible_widgets(app: AppHandle) -> Vec<String> {
-    let mut visible = Vec::new();
-    for w in builtin_widgets() {
-        if let Some(win) = app.get_webview_window(&w.window_label) {
-            if win.is_visible().unwrap_or(false) {
-                visible.push(w.id);
-            }
-        }
-    }
-    visible
+    collect_visible_widgets(&app)
 }
 
 #[tauri::command]
@@ -186,6 +252,15 @@ pub async fn open_widget(widget_id: String, app: AppHandle) -> Result<(), String
 #[tauri::command]
 pub async fn toggle_widget(widget_id: String, app: AppHandle) -> Result<bool, String> {
     toggle_widget_window(&app, &widget_id)
+}
+
+#[tauri::command]
+pub async fn set_widget_visible(
+    widget_id: String,
+    visible: bool,
+    app: AppHandle,
+) -> Result<Vec<String>, String> {
+    set_widget_visible_internal(&app, &widget_id, visible)
 }
 
 #[tauri::command]
@@ -203,6 +278,7 @@ pub fn hide_to_tray(app: AppHandle, window: WebviewWindow) -> Result<(), String>
     if let Some(desc) = find_widget(&label) {
         record_open_widget(&app, &desc.id, false);
     }
+    sync_tray_menu_state(&app);
     Ok(())
 }
 
