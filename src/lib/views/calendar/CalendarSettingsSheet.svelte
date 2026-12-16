@@ -69,7 +69,7 @@
 
 <div class="sheet-backdrop" role="dialog" aria-modal="true" aria-label="臺灣行事曆設定">
   <div class="sheet-card">
-    <div class="sheet-header">
+    <div class="sheet-header" data-tauri-drag-region="deep">
       <span class="t-title">臺灣行事曆設定</span>
       <button type="button" class="done-btn" onclick={onClose}>完成</button>
     </div>
@@ -221,6 +221,11 @@
     align-items: center;
     justify-content: space-between;
     padding-bottom: 2px;
+    cursor: grab;
+  }
+
+  .sheet-header:active {
+    cursor: grabbing;
   }
 
   .done-btn {

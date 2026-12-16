@@ -388,7 +388,7 @@
   >
     <div class="sheen-layer" aria-hidden="true"></div>
 
-    <header class="cal-header glow-scope" data-tauri-drag-region>
+    <header class="cal-header glow-scope" data-tauri-drag-region="deep">
       <div class="month-title-group">
         <span class="month-main t-num">{viewYear}年 {viewMonth + 1}月</span>
         {#if calConfig.showRocYear && toRocYear(viewYear) > 0}
@@ -473,7 +473,7 @@
 
     <div class="cal-body glow-scope">
       <div class="content-measure" bind:this={contentMeasureEl}>
-        <div class="week-row">
+        <div class="week-row" data-tauri-drag-region="deep">
           {#each weekdaysHeader as wk}
             <span class="wk-cell" class:weekend={wk.weekend}>{wk.label}</span>
           {/each}
@@ -502,7 +502,7 @@
         </div>
 
         {#if calConfig.showHolidayPanel}
-          <div class="holiday-strip card-surface">
+          <div class="holiday-strip card-surface" data-tauri-drag-region="deep">
             <div class="sel-row">
               <span class="sel-date t-num">{selectedDayDetail().display}</span>
               {#if selectedDayDetail().isMakeup}
@@ -531,7 +531,7 @@
       </div>
     </div>
 
-    <footer class="cal-footer glow-scope" bind:this={footerEl}>
+    <footer class="cal-footer glow-scope" bind:this={footerEl} data-tauri-drag-region="deep">
       <span class="t-caption">
         {#if loading}
           更新臺灣行事曆中...
@@ -699,6 +699,13 @@
     grid-template-columns: repeat(7, minmax(0, 1fr));
     text-align: center;
     padding: 2px 0;
+    cursor: grab;
+  }
+
+  .week-row:active,
+  .holiday-strip:active,
+  .cal-footer:active {
+    cursor: grabbing;
   }
 
   .wk-cell {
@@ -803,6 +810,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+    cursor: grab;
   }
 
   .sel-row {
@@ -875,6 +883,7 @@
     justify-content: space-between;
     padding: 5px 12px 6px;
     border-top: 1px solid var(--border-inner);
+    cursor: grab;
   }
 
   .holiday-count {

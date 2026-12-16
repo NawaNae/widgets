@@ -95,7 +95,7 @@
   <div class="widget-shell" style={inBrowserPreview ? 'width: 420px; height: 600px;' : undefined}>
     <div class="sheen-layer" aria-hidden="true"></div>
 
-    <header class="center-header" data-tauri-drag-region>
+    <header class="center-header" data-tauri-drag-region="deep">
       <div class="title-block">
         <span class="t-title">小工具共用總設定</span>
         <span class="t-caption">管理天氣、臺灣行事曆、桌面時鐘與統一風格</span>

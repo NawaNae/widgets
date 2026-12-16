@@ -37,7 +37,7 @@
   let hoveredAlert = $state<WeatherAlert | null>(null);
 </script>
 
-<header class="header" data-tauri-drag-region>
+<header class="header" data-tauri-drag-region="deep">
   <button
     type="button"
     class="loc-btn"
