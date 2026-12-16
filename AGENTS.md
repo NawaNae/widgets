@@ -38,3 +38,15 @@
   ```
 - 編譯完成後回報執行檔路徑與檔案大小 / 更新時間：
   - `src-tauri/target/release/taiwan-weather-widget.exe`
+
+## 3. Git Flow、語意化版本與發佈規範
+
+完整的分支模型、SemVer 與自動發佈細則請遵循 [GITFLOW.md](./GITFLOW.md)：
+
+- **分支紀律**：
+  - `main` 為受保護正式分支，僅接受 `release/vX.Y.Z` 或 `hotfix/vX.Y.Z` 合併；日常功能從 `develop` 切出 `feature/<scope>-<slug>`，完成驗證後合併回 `develop`。
+- **版號三處同步（SemVer `MAJOR.MINOR.PATCH[-prerelease]`）**：
+  - 升版時必須同步更新 `package.json`（`version`）、`src-tauri/Cargo.toml`（`version`）與 `src-tauri/tauri.conf.json`（`version`），三者須完全一致。
+- **發佈 Tag 規則**：
+  - 每次正式發佈於 `main` 建立 annotated tag `vX.Y.Z`（測試版使用 `vX.Y.Z-beta.1` / `vX.Y.Z-rc.1`）；推送 Tag 後將自動觸發 `.github/workflows/release.yml` 建置產物、產生 `SHA256SUMS.txt` 並發佈至 GitHub Releases。
+  - 除非使用者明確指示，Agent 不主動建立發佈 Tag 或執行 `git push`。
