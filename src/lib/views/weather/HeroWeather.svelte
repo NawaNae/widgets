@@ -1,6 +1,7 @@
 <script lang="ts">
-  import type { AqiInfo, CurrentWeather } from '../types';
-  import { getAqiColor, getWeatherSvg } from '../weatherIcons';
+  import type { AqiInfo, CurrentWeather } from '../../models/weather';
+  import { getAqiColor, getWeatherSvg } from '../../weatherIcons';
+  import WindArrow from '../shared/WindArrow.svelte';
 
   interface Props {
     current: CurrentWeather;
@@ -20,10 +21,17 @@
 
   const displayTemp = $derived(Math.round(current.temp));
   const displayFeels = $derived(Math.round(current.feelsLike));
+
+  const windTooltip = $derived(() => {
+    const base = `${current.windDirection} ${current.windSpeed} m/s (${current.beaufort})`;
+    if (current.windGust !== null && current.windGustBeaufort) {
+      return `${base} · 陣風 ${current.windGust} m/s (${current.windGustBeaufort})`;
+    }
+    return base;
+  });
 </script>
 
 <section class="hero-wrap">
-  <!-- Primary Temperature & Condition Row -->
   <div class="hero-main">
     <div class="hero-left">
       <div class="hero-icon" aria-hidden="true">
@@ -57,7 +65,6 @@
     </div>
   </div>
 
-  <!-- High-Density Mobile-Weather-Style Telemetry Bento Strip -->
   {#if showExtraMetrics}
     <div class="metrics-grid">
       <div class="metric-cell card-surface">
@@ -66,14 +73,27 @@
           {current.rainProb}%
         </span>
       </div>
+
       <div class="metric-cell card-surface">
         <span class="m-label">濕度</span>
         <span class="m-val t-num">{current.humidity}%</span>
       </div>
-      <div class="metric-cell card-surface" title="{current.windDirection} {current.windSpeed} m/s">
-        <span class="m-label">{current.windDirection.replace('風', '')}風</span>
+
+      <div class="metric-cell card-surface wind-cell" title={windTooltip()}>
+        <span class="m-label wind-label">
+          <WindArrow
+            deg={current.windDirectionDeg}
+            directionLabel={current.windDirection}
+            size={11}
+          />
+          <span>風力</span>
+        </span>
         <span class="m-val t-num">{current.beaufort}</span>
+        {#if current.windGustBeaufort}
+          <span class="m-gust t-num">陣 {current.windGustBeaufort}</span>
+        {/if}
       </div>
+
       <div class="metric-cell card-surface" title={current.uvLevel ?? '紫外線指數'}>
         <span class="m-label">紫外線</span>
         <span class="m-val t-num">
@@ -87,7 +107,6 @@
     </div>
   {/if}
 
-  <!-- Nearest MOENV AQI Station Compact Card -->
   {#if aqi}
     <div class="aqi-card card-surface">
       <button
@@ -135,10 +154,10 @@
 
 <style>
   .hero-wrap {
-    padding: 4px 14px 8px;
+    padding: 3px 14px 7px;
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 8px;
   }
 
   .hero-main {
@@ -146,7 +165,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 2px 2px 0;
+    padding: 1px 2px 0;
   }
 
   .hero-left {
@@ -156,8 +175,8 @@
   }
 
   .hero-icon {
-    width: 48px;
-    height: 48px;
+    width: 46px;
+    height: 46px;
     flex-shrink: 0;
     color: var(--text-primary);
     filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.16));
@@ -170,7 +189,7 @@
 
   .deg {
     font-family: var(--font-display);
-    font-size: calc(1.35rem * var(--font-scale));
+    font-size: calc(1.3rem * var(--font-scale));
     font-weight: 300;
     color: var(--text-secondary);
     margin-top: 3px;
@@ -193,7 +212,7 @@
   }
 
   .cond-text {
-    font-size: calc(0.96rem * var(--font-scale));
+    font-size: calc(0.95rem * var(--font-scale));
     font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
@@ -243,8 +262,8 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 6px 4px;
-    gap: 2px;
+    padding: 5px 4px;
+    gap: 1.5px;
   }
 
   .m-label {
@@ -253,17 +272,32 @@
     letter-spacing: 0.02em;
   }
 
+  .wind-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+
   .m-val {
     font-size: var(--fs-sub);
     font-weight: 650;
     color: var(--text-primary);
     white-space: nowrap;
+    line-height: 1.2;
   }
 
   .m-val small {
     font-size: 0.78em;
     font-weight: 500;
     color: var(--text-secondary);
+  }
+
+  .m-gust {
+    font-size: calc(0.58rem * var(--font-scale));
+    font-weight: 600;
+    color: var(--accent-primary);
+    line-height: 1.1;
+    white-space: nowrap;
   }
 
   .aqi-card {
@@ -276,7 +310,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 7px 10px;
+    padding: 6px 10px;
     border: none;
     background: transparent;
     color: inherit;

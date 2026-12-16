@@ -1,0 +1,227 @@
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_opener::OpenerExt;
+
+use crate::controllers::settings_controller::{resolve_for_widget, SETTINGS_UPDATED_EVENT};
+use crate::controllers::AppState;
+use crate::services::config_store::persist_suite_config;
+use crate::services::window_effects::{apply_click_through, apply_window_effects};
+use crate::widgets::{builtin_widgets, find_widget, WidgetDescriptor};
+
+pub const SETTINGS_CENTER_LABEL: &str = "settings-center";
+
+fn record_open_widget(app: &AppHandle, widget_id: &str, is_open: bool) {
+    let app_handle = app.clone();
+    let id = widget_id.to_string();
+    tauri::async_runtime::spawn(async move {
+        let st = app_handle.state::<AppState>();
+        let updated = {
+            let mut guard = st.config.write().await;
+            if is_open {
+                if !guard.open_widgets.iter().any(|w| w == &id) {
+                    guard.open_widgets.push(id);
+                }
+            } else {
+                guard.open_widgets.retain(|w| w != &id);
+            }
+            let _ = persist_suite_config(&guard);
+            guard.clone()
+        };
+        let _ = app_handle.emit(SETTINGS_UPDATED_EVENT, &updated);
+    });
+}
+
+pub fn ensure_widget_window(app: &AppHandle, widget_id: &str) -> Result<(), String> {
+    let desc = find_widget(widget_id)
+        .ok_or_else(|| format!("找不到小工具：{}", widget_id))?;
+
+    if let Some(win) = app.get_webview_window(&desc.window_label) {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        record_open_widget(app, &desc.id, true);
+        return Ok(());
+    }
+
+    let url_str = if desc.id == "weather" {
+        "index.html".to_string()
+    } else {
+        format!("index.html?view={}", desc.id)
+    };
+    let url = WebviewUrl::App(url_str.into());
+
+    let (min_w, min_h, max_w, max_h) = match desc.id.as_str() {
+        "calendar" => (260.0, 280.0, 560.0, 740.0),
+        "clock" => (150.0, 72.0, 760.0, 760.0),
+        _ => (252.0, 196.0, 520.0, 780.0),
+    };
+
+    let win = WebviewWindowBuilder::new(app, &desc.window_label, url)
+        .title(&desc.title)
+        .inner_size(desc.default_width, desc.default_height)
+        .min_inner_size(min_w, min_h)
+        .max_inner_size(max_w, max_h)
+        .resizable(true)
+        .decorations(false)
+        .transparent(true)
+        .shadow(true)
+        .skip_taskbar(true)
+        .center()
+        .build()
+        .map_err(|e| format!("開啟 {} 視窗失敗: {}", desc.title, e))?;
+
+    if let Some(st) = app.try_state::<AppState>() {
+        if let Ok(cfg) = st.config.try_read() {
+            let resolved = resolve_for_widget(&cfg, &desc.id);
+            let _ = apply_window_effects(&win, &resolved, true);
+            if desc.id == "clock" {
+                let _ = apply_click_through(&win, cfg.clock.click_through);
+            }
+        }
+    }
+
+    let win_clone = win.clone();
+    let app_handle = app.clone();
+    let id_clone = desc.id.clone();
+    win.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            let st = app_handle.state::<AppState>();
+            let hide = st
+                .config
+                .try_read()
+                .map(|c| c.global.close_to_tray)
+                .unwrap_or(true);
+            if hide {
+                api.prevent_close();
+                let _ = win_clone.hide();
+                record_open_widget(&app_handle, &id_clone, false);
+            }
+        }
+    });
+
+    record_open_widget(app, &desc.id, true);
+    Ok(())
+}
+
+pub fn toggle_widget_window(app: &AppHandle, widget_id: &str) -> Result<bool, String> {
+    let desc = find_widget(widget_id)
+        .ok_or_else(|| format!("找不到小工具：{}", widget_id))?;
+
+    if let Some(win) = app.get_webview_window(&desc.window_label) {
+        if win.is_visible().unwrap_or(false) {
+            let _ = win.hide();
+            record_open_widget(app, &desc.id, false);
+            return Ok(false);
+        }
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        record_open_widget(app, &desc.id, true);
+        return Ok(true);
+    }
+
+    ensure_widget_window(app, &desc.id)?;
+    Ok(true)
+}
+
+pub fn toggle_main_window(app: &AppHandle) {
+    let _ = toggle_widget_window(app, "weather");
+}
+
+pub fn ensure_settings_center_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(SETTINGS_CENTER_LABEL) {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+
+    let url = WebviewUrl::App("index.html?view=settings-center".into());
+    let win = WebviewWindowBuilder::new(app, SETTINGS_CENTER_LABEL, url)
+        .title("小工具共用外觀與系統設定")
+        .inner_size(420.0, 600.0)
+        .min_inner_size(360.0, 460.0)
+        .max_inner_size(540.0, 820.0)
+        .resizable(true)
+        .decorations(false)
+        .transparent(true)
+        .shadow(true)
+        .skip_taskbar(true)
+        .center()
+        .build()
+        .map_err(|e| format!("開啟共用設定視窗失敗: {}", e))?;
+
+    if let Some(st) = app.try_state::<AppState>() {
+        if let Ok(cfg) = st.config.try_read() {
+            let resolved = resolve_for_widget(&cfg, SETTINGS_CENTER_LABEL);
+            let _ = apply_window_effects(&win, &resolved, false);
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_widgets() -> Vec<WidgetDescriptor> {
+    builtin_widgets()
+}
+
+#[tauri::command]
+pub fn get_visible_widgets(app: AppHandle) -> Vec<String> {
+    let mut visible = Vec::new();
+    for w in builtin_widgets() {
+        if let Some(win) = app.get_webview_window(&w.window_label) {
+            if win.is_visible().unwrap_or(false) {
+                visible.push(w.id);
+            }
+        }
+    }
+    visible
+}
+
+#[tauri::command]
+pub async fn open_widget(widget_id: String, app: AppHandle) -> Result<(), String> {
+    ensure_widget_window(&app, &widget_id)
+}
+
+#[tauri::command]
+pub async fn toggle_widget(widget_id: String, app: AppHandle) -> Result<bool, String> {
+    toggle_widget_window(&app, &widget_id)
+}
+
+#[tauri::command]
+pub async fn open_settings_center(
+    app: AppHandle,
+    _state: State<'_, AppState>,
+) -> Result<(), String> {
+    ensure_settings_center_window(&app)
+}
+
+#[tauri::command]
+pub fn hide_to_tray(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let label = window.label().to_string();
+    window.hide().map_err(|e| format!("隱藏視窗失敗: {}", e))?;
+    if let Some(desc) = find_widget(&label) {
+        record_open_widget(&app, &desc.id, false);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn close_current_window(window: WebviewWindow) -> Result<(), String> {
+    window.close().map_err(|e| format!("關閉視窗失敗: {}", e))
+}
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String, app: AppHandle) -> Result<(), String> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err("僅允許開啟 http/https 連結".to_string());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| format!("無法開啟網頁: {}", e))
+}

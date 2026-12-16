@@ -1,16 +1,16 @@
 /* ============================================================================
- * TaiwanWeatherWidget — Semantic Token-Grouped Theme System
+ * TaiwanWidgetSuite — Semantic Token-Grouped Theme System
+ *
+ * Shared across Weather, Taiwan Calendar, Desktop Clock, and Settings Center.
  *
  * Groups:
  *   1. Surface Group   (--surface-*)
  *   2. Border Group    (--border-*, --shell-shadow, --shell-sheen)
  *   3. Text Group      (--text-primary, --text-secondary, --text-muted)
- *   4. Accent Group    (--accent-primary, --accent-soft, --accent-rain, ...)
+ *   4. Accent Group    (--accent-primary, --accent-soft, --calendar-holiday, ...)
  *   5. Typography Group(--font-display, --font-body, --font-mono, --fs-*)
  *   6. Geometry Group  (--radius-shell, --radius-card, --radius-pill, --glass-*)
- *
- * Switching themes simply changes the root class (.theme-*), keeping every
- * component clean, restrained, and WCAG-legible.
+ *   7. Transparent Glow(--glow-color, --glow-strength, .backdrop-transparent-glow)
  * ============================================================================ */
 
 *,
@@ -37,32 +37,38 @@ body {
   height: 100%;
 }
 
-/* Base Design Tokens (shared typography scale & semantic status colors) */
 .widget-root {
   --font-scale: 1;
+  --ui-scale: 1;
   --glass-opacity: 0.78;
   --glass-blur: 22px;
   --glass-saturate: 165%;
+  --glow-color: #60cdff;
+  --glow-strength: 0.75;
 
-  /* Typography Group */
   --font-display: 'Segoe UI Variable Display', 'SF Pro Display', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei UI', system-ui, sans-serif;
   --font-body: 'Segoe UI Variable Text', 'SF Pro Text', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei UI', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', ui-monospace, monospace;
 
-  --fs-hero: calc(2.9rem * var(--font-scale));
+  --fs-hero: calc(2.85rem * var(--font-scale));
   --fs-title: calc(0.95rem * var(--font-scale));
   --fs-body: calc(0.84rem * var(--font-scale));
   --fs-sub: calc(0.76rem * var(--font-scale));
   --fs-caption: calc(0.7rem * var(--font-scale));
   --fs-micro: calc(0.64rem * var(--font-scale));
 
-  /* Semantic Weather / Alert Status Tokens (restrained for legibility) */
   --status-rain: #5ebeff;
   --status-good: #34d399;
   --status-moderate: #fbbf24;
   --status-sensitive: #fb923c;
   --status-unhealthy: #f87171;
   --status-purple: #c084fc;
+
+  --calendar-holiday: #ff6b6b;
+  --calendar-holiday-soft: rgba(255, 107, 107, 0.16);
+  --calendar-holiday-border: rgba(255, 107, 107, 0.34);
+  --calendar-makeup: #fbbf24;
+  --calendar-makeup-soft: rgba(251, 191, 36, 0.16);
 
   --alert-yellow-bg: rgba(250, 204, 21, 0.18);
   --alert-yellow-fg: #fde047;
@@ -84,9 +90,7 @@ body {
   color: var(--text-primary);
 }
 
-/* ============================================================================
- * THEME 1: Windows 11 Acrylic (Fluent Design System)
- * ============================================================================ */
+/* THEME 1: Windows 11 Acrylic */
 .theme-win11-acrylic {
   --font-display: 'Segoe UI Variable Display', 'Segoe UI', 'Microsoft JhengHei UI', 'Noto Sans TC', system-ui, sans-serif;
   --font-body: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft JhengHei UI', 'Noto Sans TC', system-ui, sans-serif;
@@ -100,9 +104,9 @@ body {
   --close-hover-bg: rgba(239, 68, 68, 0.24);
   --close-hover-fg: #fca5a5;
 
-  --border-outer: rgba(255, 255, 255, 0.15);
+  --border-outer: rgba(255, 255, 255, 0.14);
   --border-inner: rgba(255, 255, 255, 0.08);
-  --border-specular: rgba(255, 255, 255, 0.24);
+  --border-specular: rgba(255, 255, 255, 0.2);
 
   --text-primary: #f4f7fb;
   --text-secondary: rgba(232, 239, 248, 0.78);
@@ -112,19 +116,18 @@ body {
   --accent-contrast: #0b1924;
   --accent-soft: rgba(96, 205, 255, 0.16);
 
-  --radius-shell: 14px;
+  --radius-shell-default: 14px;
+  --radius-shell: var(--native-radius-shell, var(--radius-shell-default));
   --radius-card: 10px;
   --radius-pill: 8px;
   --glass-blur: 24px;
   --glass-saturate: 160%;
-  --shell-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
-  --shell-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 26%);
+  --shell-shadow: 0 12px 34px rgba(0, 0, 0, 0.38);
+  --shell-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0) 24%);
   --text-shadow-hero: 0 1px 10px rgba(0, 0, 0, 0.22);
 }
 
-/* ============================================================================
- * THEME 2: macOS Vibrancy (Apple HIG Frosted Glass)
- * ============================================================================ */
+/* THEME 2: macOS Vibrancy */
 .theme-macos-vibrancy {
   --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang TC', 'Noto Sans TC', sans-serif;
   --font-body: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang TC', 'Noto Sans TC', sans-serif;
@@ -138,9 +141,9 @@ body {
   --close-hover-bg: rgba(239, 68, 68, 0.24);
   --close-hover-fg: #fca5a5;
 
-  --border-outer: rgba(255, 255, 255, 0.22);
+  --border-outer: rgba(255, 255, 255, 0.18);
   --border-inner: rgba(255, 255, 255, 0.11);
-  --border-specular: rgba(255, 255, 255, 0.34);
+  --border-specular: rgba(255, 255, 255, 0.26);
 
   --text-primary: #ffffff;
   --text-secondary: rgba(242, 246, 255, 0.8);
@@ -150,19 +153,18 @@ body {
   --accent-contrast: #081c2b;
   --accent-soft: rgba(90, 200, 250, 0.18);
 
-  --radius-shell: 22px;
-  --radius-card: 14px;
+  --radius-shell-default: 20px;
+  --radius-shell: var(--native-radius-shell, var(--radius-shell-default));
+  --radius-card: 13px;
   --radius-pill: 999px;
   --glass-blur: 28px;
   --glass-saturate: 190%;
-  --shell-shadow: 0 16px 42px rgba(0, 0, 0, 0.45);
-  --shell-sheen: linear-gradient(155deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(0, 0, 0, 0.05) 100%);
+  --shell-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+  --shell-sheen: linear-gradient(155deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.015) 45%, rgba(0, 0, 0, 0.05) 100%);
   --text-shadow-hero: 0 2px 14px rgba(0, 0, 0, 0.26);
 }
 
-/* ============================================================================
- * THEME 3: Windows 7 Aero Glass (Classic Luminous Crystal Sheen)
- * ============================================================================ */
+/* THEME 3: Windows 7 Aero Glass */
 .theme-win7-aero {
   --font-display: 'Segoe UI', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
   --font-body: 'Segoe UI', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
@@ -176,9 +178,9 @@ body {
   --close-hover-bg: rgba(220, 38, 38, 0.72);
   --close-hover-fg: #ffffff;
 
-  --border-outer: rgba(188, 230, 255, 0.52);
-  --border-inner: rgba(188, 230, 255, 0.22);
-  --border-specular: rgba(255, 255, 255, 0.62);
+  --border-outer: rgba(188, 230, 255, 0.42);
+  --border-inner: rgba(188, 230, 255, 0.2);
+  --border-specular: rgba(255, 255, 255, 0.45);
 
   --text-primary: #ffffff;
   --text-secondary: rgba(242, 250, 255, 0.92);
@@ -188,28 +190,27 @@ body {
   --accent-contrast: #08233d;
   --accent-soft: rgba(140, 215, 255, 0.22);
 
-  --radius-shell: 12px;
+  --radius-shell-default: 12px;
+  --radius-shell: var(--native-radius-shell, var(--radius-shell-default));
   --radius-card: 8px;
   --radius-pill: 6px;
   --glass-blur: 18px;
   --glass-saturate: 155%;
-  --shell-shadow: 0 10px 30px rgba(4, 18, 36, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  --shell-shadow: 0 10px 28px rgba(4, 18, 36, 0.5);
   --shell-sheen: linear-gradient(
     132deg,
-    rgba(255, 255, 255, 0.32) 0%,
-    rgba(255, 255, 255, 0.11) 28%,
-    rgba(255, 255, 255, 0.02) 30%,
-    rgba(110, 190, 255, 0.08) 65%,
-    rgba(255, 255, 255, 0.12) 100%
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(255, 255, 255, 0.08) 28%,
+    rgba(255, 255, 255, 0.015) 31%,
+    rgba(110, 190, 255, 0.07) 65%,
+    rgba(255, 255, 255, 0.09) 100%
   );
   --text-shadow-hero: 0 1px 4px rgba(0, 14, 34, 0.72);
 }
 
-/* ============================================================================
- * THEME 4: Minimal Light (Crisp High-Contrast Monochrome Paper)
- * ============================================================================ */
+/* THEME 4: Minimal Light */
 .theme-minimal-light {
-  --surface-shell: rgba(250, 251, 252, max(var(--glass-opacity), 0.92));
+  --surface-shell: rgba(250, 251, 252, var(--glass-opacity));
   --surface-card: rgba(15, 23, 42, 0.045);
   --surface-elevated: #ffffff;
   --surface-hover: rgba(15, 23, 42, 0.08);
@@ -220,7 +221,7 @@ body {
 
   --border-outer: rgba(15, 23, 42, 0.13);
   --border-inner: rgba(15, 23, 42, 0.08);
-  --border-specular: rgba(255, 255, 255, 0.9);
+  --border-specular: rgba(255, 255, 255, 0.8);
 
   --text-primary: #111318;
   --text-secondary: #3f4654;
@@ -235,6 +236,12 @@ body {
   --status-moderate: #b45309;
   --status-sensitive: #c2410c;
   --status-unhealthy: #dc2626;
+
+  --calendar-holiday: #dc2626;
+  --calendar-holiday-soft: rgba(220, 38, 38, 0.1);
+  --calendar-holiday-border: rgba(220, 38, 38, 0.28);
+  --calendar-makeup: #b45309;
+  --calendar-makeup-soft: rgba(180, 83, 9, 0.12);
 
   --alert-yellow-bg: rgba(234, 179, 8, 0.14);
   --alert-yellow-fg: #92400e;
@@ -252,21 +259,20 @@ body {
   --alert-info-fg: #1d4ed8;
   --alert-info-bd: rgba(37, 99, 235, 0.3);
 
-  --radius-shell: 16px;
-  --radius-card: 11px;
-  --radius-pill: 9px;
+  --radius-shell-default: 14px;
+  --radius-shell: var(--native-radius-shell, var(--radius-shell-default));
+  --radius-card: 10px;
+  --radius-pill: 8px;
   --glass-blur: 14px;
   --glass-saturate: 110%;
-  --shell-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  --shell-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
   --shell-sheen: none;
   --text-shadow-hero: none;
 }
 
-/* ============================================================================
- * THEME 5: Minimal Dark (High-Contrast OLED Matte Monochrome)
- * ============================================================================ */
+/* THEME 5: Minimal Dark */
 .theme-minimal-dark {
-  --surface-shell: rgba(12, 13, 16, max(var(--glass-opacity), 0.92));
+  --surface-shell: rgba(12, 13, 16, var(--glass-opacity));
   --surface-card: rgba(255, 255, 255, 0.055);
   --surface-elevated: #14161b;
   --surface-hover: rgba(255, 255, 255, 0.1);
@@ -287,19 +293,64 @@ body {
   --accent-contrast: #0c0d10;
   --accent-soft: rgba(255, 255, 255, 0.12);
 
-  --radius-shell: 16px;
-  --radius-card: 11px;
-  --radius-pill: 9px;
+  --radius-shell-default: 14px;
+  --radius-shell: var(--native-radius-shell, var(--radius-shell-default));
+  --radius-card: 10px;
+  --radius-pill: 8px;
   --glass-blur: 14px;
   --glass-saturate: 105%;
-  --shell-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+  --shell-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
   --shell-sheen: none;
   --text-shadow-hero: none;
 }
 
 /* ============================================================================
- * Shared Semantic Utility Classes (Class-based Token Groups)
+ * Universal Transparent + Ambient Glow Mode (shared by Weather / Calendar / Clock)
  * ============================================================================ */
+.widget-root.backdrop-transparent-glow {
+  --surface-shell: transparent;
+  --surface-card: rgba(10, 14, 22, 0.16);
+  --surface-pill: rgba(255, 255, 255, 0.08);
+  --surface-hover: rgba(255, 255, 255, 0.14);
+  --border-outer: transparent;
+  --border-inner: color-mix(in srgb, var(--glow-color) 24%, rgba(255, 255, 255, 0.12));
+  --shell-shadow: none;
+  --shell-sheen: none;
+  --text-shadow-hero:
+    0 0 calc(14px * var(--glow-strength)) color-mix(in srgb, var(--glow-color) 75%, transparent),
+    0 1px 6px rgba(0, 0, 0, 0.65);
+}
+
+.widget-root.backdrop-transparent-glow.theme-minimal-light {
+  --text-primary: #ffffff;
+  --text-secondary: rgba(245, 249, 255, 0.88);
+  --text-muted: rgba(226, 236, 250, 0.72);
+  --accent-primary: var(--glow-color);
+  --accent-contrast: #0b1220;
+  --accent-soft: color-mix(in srgb, var(--glow-color) 20%, transparent);
+  --calendar-holiday: #ff7b7b;
+}
+
+.widget-root.backdrop-transparent-glow .widget-shell {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.widget-root.backdrop-transparent-glow .sheen-layer {
+  display: none;
+}
+
+.widget-root.backdrop-transparent-glow .glow-scope {
+  text-shadow:
+    0 0 calc(10px * var(--glow-strength)) color-mix(in srgb, var(--glow-color) 65%, transparent),
+    0 1px 4px rgba(0, 0, 0, 0.65);
+  filter: drop-shadow(
+    0 0 calc(8px * var(--glow-strength)) color-mix(in srgb, var(--glow-color) 38%, transparent)
+  );
+}
+
+/* Shared Semantic Utility Classes */
 .t-hero {
   font-family: var(--font-display);
   font-size: var(--fs-hero);
@@ -386,8 +437,8 @@ body {
   scrollbar-color: var(--border-outer) transparent;
 }
 .thin-scroll::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
 }
 .thin-scroll::-webkit-scrollbar-track {
   background: transparent;

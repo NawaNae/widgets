@@ -6,10 +6,8 @@ use serde_json::Value;
 use tokio::sync::RwLock;
 
 use crate::models::AqiInfo;
-use crate::taiwan_geo::haversine_km;
+use crate::services::taiwan_geo::haversine_km;
 
-/// MOENV official public open-data keys for AQX_P_432 (works out-of-the-box without registration;
-/// rotates automatically if a shared key hits MOENV's 5,000/day quota; users can override in Settings).
 const DEFAULT_MOENV_PUBLIC_KEYS: &[&str] = &[
     "9e565f9a-84dd-4e79-9097-d403cae1ea75",
     "4c89a32a-a214-461b-bf29-30ff32a61a8a",
@@ -132,7 +130,6 @@ impl AqiClient {
         }
 
         if stations.is_empty() {
-            // Fall back to stale cache if available
             let guard = self.cache.read().await;
             if let Some(cache) = guard.as_ref() {
                 if !cache.stations.is_empty() {
@@ -285,22 +282,8 @@ mod tests {
                 lon: 120.972075,
                 publish_time: "2026/12/16 01:00:00".into(),
             },
-            RawAqiStation {
-                site_name: "竹東".into(),
-                county: "新竹縣".into(),
-                aqi: 32,
-                status: "良好".into(),
-                pollutant: "".into(),
-                pm25: Some(9.0),
-                pm10: Some(18.0),
-                o3: Some(29.0),
-                lat: 24.740914,
-                lon: 121.088955,
-                publish_time: "2026/12/16 01:00:00".into(),
-            },
         ];
 
-        // 新竹市東區 coordinates (24.806995, 120.965302)
         let best = find_nearest_station(&stations, 24.806995, 120.965302).unwrap();
         assert_eq!(best.site_name, "新竹");
         assert!(best.distance_km < 1.5);

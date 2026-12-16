@@ -1,0 +1,457 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
+
+import type { CalendarYearData } from '../models/calendar';
+import {
+  DEFAULT_CALENDAR_CONFIG,
+  DEFAULT_CLOCK_CONFIG,
+  DEFAULT_GLOBAL_SETTINGS,
+  DEFAULT_SUITE_CONFIG,
+  DEFAULT_WEATHER_CONFIG,
+  type CalendarWidgetConfig,
+  type ClockWidgetConfig,
+  type GlobalSettings,
+  type SuiteConfig,
+  type WeatherWidgetConfig,
+  type WidgetDescriptor,
+  type WindowEffectState,
+} from '../models/settings';
+import type { DetectedLocation, TownshipInfo, WeatherBundle } from '../models/weather';
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+const SUITE_LS_KEY = 'tww_suite_config_v3';
+
+const PREVIEW_COUNTIES = [
+  '基隆市', '臺北市', '新北市', '桃園市', '新竹市', '新竹縣', '苗栗縣',
+  '臺中市', '彰化縣', '南投縣', '雲林縣', '嘉義市', '嘉義縣', '臺南市',
+  '高雄市', '屏東縣', '宜蘭縣', '花蓮縣', '臺東縣', '澎湖縣', '金門縣', '連江縣',
+];
+
+const PREVIEW_TOWNSHIPS: Record<string, TownshipInfo[]> = {
+  新竹市: [
+    { county: '新竹市', township: '東區', geocode: '10018010', lat: 24.807, lon: 120.965 },
+    { county: '新竹市', township: '北區', geocode: '10018020', lat: 24.816, lon: 120.955 },
+    { county: '新竹市', township: '香山區', geocode: '10018030', lat: 24.769, lon: 120.927 },
+  ],
+  臺北市: [
+    { county: '臺北市', township: '大安區', geocode: '63003000', lat: 25.026, lon: 121.543 },
+    { county: '臺北市', township: '信義區', geocode: '63002000', lat: 25.031, lon: 121.571 },
+    { county: '臺北市', township: '中正區', geocode: '63005000', lat: 25.032, lon: 121.518 },
+  ],
+  桃園市: [
+    { county: '桃園市', township: '觀音區', geocode: '68012000', lat: 25.035, lon: 121.082 },
+    { county: '桃園市', township: '中壢區', geocode: '68002000', lat: 24.965, lon: 121.224 },
+  ],
+};
+
+function loadPreviewConfig(): SuiteConfig {
+  try {
+    const raw = localStorage.getItem(SUITE_LS_KEY);
+    if (!raw) return structuredClone(DEFAULT_SUITE_CONFIG);
+    const parsed = JSON.parse(raw) as Partial<SuiteConfig>;
+    return {
+      schemaVersion: 3,
+      global: { ...DEFAULT_GLOBAL_SETTINGS, ...(parsed.global ?? {}) },
+      weather: {
+        ...DEFAULT_WEATHER_CONFIG,
+        ...(parsed.weather ?? {}),
+        overrides: { enabled: false, ...(parsed.weather?.overrides ?? {}) },
+      },
+      calendar: {
+        ...DEFAULT_CALENDAR_CONFIG,
+        ...(parsed.calendar ?? {}),
+        overrides: { enabled: false, ...(parsed.calendar?.overrides ?? {}) },
+      },
+      clock: {
+        ...DEFAULT_CLOCK_CONFIG,
+        ...(parsed.clock ?? {}),
+        overrides: { enabled: false, ...(parsed.clock?.overrides ?? {}) },
+      },
+      openWidgets: parsed.openWidgets ?? ['weather'],
+      widgetOverrides: parsed.widgetOverrides ?? {},
+    };
+  } catch {
+    return structuredClone(DEFAULT_SUITE_CONFIG);
+  }
+}
+
+function savePreviewConfig(cfg: SuiteConfig) {
+  localStorage.setItem(SUITE_LS_KEY, JSON.stringify(cfg));
+}
+
+function makePreviewCalendarYear(year: number): CalendarYearData {
+  const days: CalendarYearData['days'] = [];
+  const wk = ['日', '一', '二', '三', '四', '五', '六'];
+  const fixed: Record<string, string> = {
+    '01-01': '開國紀念日',
+    '02-28': '和平紀念日',
+    '04-04': '兒童節及民族掃墓節',
+    '05-01': '勞動節',
+    '09-28': '教師節',
+    '10-10': '國慶日',
+    '10-25': '臺灣光復紀念日',
+    '12-25': '行憲紀念日',
+  };
+  const d = new Date(year, 0, 1);
+  while (d.getFullYear() === year) {
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    const md = `${m}-${day}`;
+    const dow = d.getDay();
+    const desc = fixed[md] ?? '';
+    days.push({
+      date: `${year}-${md}`,
+      week: wk[dow],
+      isHoliday: dow === 0 || dow === 6 || desc !== '',
+      isMakeupWorkday: false,
+      description: desc,
+    });
+    d.setDate(d.getDate() + 1);
+  }
+  return {
+    year,
+    source: '預覽模式（固定國定假日）',
+    isFallback: true,
+    days,
+  };
+}
+
+function makePreviewBundle(county: string, township: string): WeatherBundle {
+  const isCoastal = township === '香山區' || township === '北區' || township === '觀音區';
+  const matchedAlerts: WeatherBundle['alerts'] = [
+    {
+      id: 'CWA-Weather_strong-wind_demo',
+      event: '強風',
+      headline: '陸上強風特報(黃色燈號)',
+      severity: 'yellow',
+      severityLabel: '強風黃色燈號',
+      description:
+        '東北風偏強，今日至明日新竹平地、桃園市、臺中市及恆春半島局部地區有平均風6級以上或陣風8級以上發生的機率(黃色燈號)，請注意。',
+      instruction:
+        '黃色燈號：注意！在戶外請小心路樹、不堅固建築或定置物被強風吹落之碎片；加強牢固戶外物品。',
+      effective: '12/15 22:26',
+      expires: '12/16 23:00',
+      affectedAreas: ['新竹平地', '桃園市觀音區', '臺中市大甲區', '恆春半島', '澎湖縣'],
+      matchedReason: isCoastal
+        ? `鄉鎮精準匹配 (${county}${township})`
+        : `區域範圍涵蓋 (新竹平地 → ${township}屬平地)`,
+      webUrl: 'https://www.cwa.gov.tw/V8/C/P/Warning/W25.html',
+      source: '中央氣象署 CAP',
+    },
+  ];
+  return {
+    location: { county, township, geocode: '10018010', lat: 24.807, lon: 120.965 },
+    current: {
+      temp: 19.6,
+      feelsLike: 18.8,
+      humidity: 81,
+      windSpeed: 3.1,
+      windDirection: '東北風',
+      windDirectionDeg: 45,
+      beaufort: '2級',
+      windGust: 8.7,
+      windGustBeaufort: '5級',
+      rainProb: 10,
+      weather: '陰',
+      weatherCode: '07',
+      comfort: '舒適',
+      uvIndex: 3,
+      uvLevel: '中量級',
+      highTemp: 21,
+      lowTemp: 18,
+      obsStation: '新竹市東區 (2.4km)',
+      obsTime: '19:47',
+      isLiveObs: true,
+    },
+    hourly: [
+      { time: '2026-12-16T18:00:00+08:00', label: '現在', temp: 21, feelsLike: 20, rainProb: 10, humidity: 81, windSpeed: 3.1, windDirection: '東北風', weather: '陰', weatherCode: '07' },
+      { time: '2026-12-16T21:00:00+08:00', label: '21:00', temp: 20, feelsLike: 19, rainProb: 10, humidity: 82, windSpeed: 3.2, windDirection: '東北風', weather: '陰', weatherCode: '07' },
+      { time: '2026-12-17T00:00:00+08:00', label: '00:00', temp: 20, feelsLike: 19, rainProb: 20, humidity: 84, windSpeed: 3.6, windDirection: '東北風', weather: '多雲', weatherCode: '04' },
+      { time: '2026-12-17T03:00:00+08:00', label: '03:00', temp: 19, feelsLike: 18, rainProb: 20, humidity: 85, windSpeed: 3.8, windDirection: '東北風', weather: '多雲', weatherCode: '04' },
+      { time: '2026-12-17T06:00:00+08:00', label: '06:00', temp: 18, feelsLike: 17, rainProb: 20, humidity: 83, windSpeed: 4.0, windDirection: '東北風', weather: '陰', weatherCode: '07' },
+      { time: '2026-12-17T09:00:00+08:00', label: '09:00', temp: 21, feelsLike: 20, rainProb: 10, humidity: 76, windSpeed: 4.5, windDirection: '東北風', weather: '多雲時晴', weatherCode: '03' },
+      { time: '2026-12-17T12:00:00+08:00', label: '12:00', temp: 23, feelsLike: 22, rainProb: 10, humidity: 68, windSpeed: 4.8, windDirection: '東北風', weather: '晴時多雲', weatherCode: '02' },
+      { time: '2026-12-17T15:00:00+08:00', label: '15:00', temp: 22, feelsLike: 21, rainProb: 20, humidity: 72, windSpeed: 5.1, windDirection: '東北風', weather: '多雲', weatherCode: '04' },
+      { time: '2026-12-17T18:00:00+08:00', label: '18:00', temp: 19, feelsLike: 18, rainProb: 30, humidity: 79, windSpeed: 4.2, windDirection: '東北風', weather: '多雲短暫雨', weatherCode: '08' },
+      { time: '2026-12-17T21:00:00+08:00', label: '21:00', temp: 18, feelsLike: 17, rainProb: 20, humidity: 82, windSpeed: 3.5, windDirection: '偏北風', weather: '多雲', weatherCode: '04' },
+    ],
+    daily: [
+      { date: '2026-12-16', dayLabel: '今天', tempMin: 18, tempMax: 21, rainProb: 20, humidity: 81, uvIndex: 3, uvLevel: '中量級', dayWeather: '陰', dayCode: '07', nightWeather: '多雲', nightCode: '04', windDirection: '東北風', windSpeed: 3.8 },
+      { date: '2026-12-17', dayLabel: '明天', tempMin: 17, tempMax: 23, rainProb: 20, humidity: 74, uvIndex: 5, uvLevel: '中量級', dayWeather: '晴時多雲', dayCode: '02', nightWeather: '多雲', nightCode: '04', windDirection: '東北風', windSpeed: 4.2 },
+      { date: '2026-12-18', dayLabel: '週五 12/18', tempMin: 17, tempMax: 24, rainProb: 20, humidity: 72, uvIndex: 5, uvLevel: '中量級', dayWeather: '多雲時晴', dayCode: '03', nightWeather: '多雲', nightCode: '04', windDirection: '東北風', windSpeed: 3.8 },
+      { date: '2026-12-19', dayLabel: '週六 12/19', tempMin: 15, tempMax: 20, rainProb: 60, humidity: 84, uvIndex: 3, uvLevel: '中量級', dayWeather: '陰短暫雨', dayCode: '11', nightWeather: '陰短暫雨', nightCode: '11', windDirection: '東北風', windSpeed: 5.4 },
+      { date: '2026-12-20', dayLabel: '週日 12/20', tempMin: 13, tempMax: 18, rainProb: 40, humidity: 80, uvIndex: 3, uvLevel: '中量級', dayWeather: '多雲短暫雨', dayCode: '08', nightWeather: '多雲', nightCode: '04', windDirection: '偏北風', windSpeed: 5.8 },
+      { date: '2026-12-21', dayLabel: '週一 12/21', tempMin: 14, tempMax: 20, rainProb: 10, humidity: 68, uvIndex: 5, uvLevel: '中量級', dayWeather: '晴時多雲', dayCode: '02', nightWeather: '晴', nightCode: '01', windDirection: '東北風', windSpeed: 3.6 },
+      { date: '2026-12-22', dayLabel: '週二 12/22', tempMin: 16, tempMax: 23, rainProb: 10, humidity: 66, uvIndex: 6, uvLevel: '高量級', dayWeather: '晴', dayCode: '01', nightWeather: '晴時多雲', nightCode: '02', windDirection: '偏東風', windSpeed: 2.9 },
+    ],
+    aqi: {
+      siteName: '新竹',
+      county: '新竹市',
+      aqi: 33,
+      status: '良好',
+      pollutant: '',
+      pm25: 7,
+      pm10: 15,
+      o3: 31,
+      distanceKm: 0.7,
+      publishTime: '2026/12/16 19:00:00',
+      url: 'https://airtw.moenv.gov.tw/',
+    },
+    alerts: matchedAlerts,
+    allActiveAlerts: matchedAlerts,
+    updatedAt: '19:47',
+    sourceNote: '氣象署鄉鎮預報 + 即時測站 + 環境部 AQI',
+  };
+}
+
+// ── Weather Controller IPC ───────────────────────────────────────────────────
+
+export async function listCounties(): Promise<string[]> {
+  if (!isTauriRuntime()) return PREVIEW_COUNTIES;
+  return invoke<string[]>('list_counties');
+}
+
+export async function listTownships(county: string): Promise<TownshipInfo[]> {
+  if (!isTauriRuntime()) {
+    return (
+      PREVIEW_TOWNSHIPS[county] ?? [
+        { county, township: '市區', geocode: '10000010', lat: 24.8, lon: 121.0 },
+      ]
+    );
+  }
+  return invoke<TownshipInfo[]>('list_townships', { county });
+}
+
+export async function autoDetectLocation(): Promise<DetectedLocation> {
+  if (!isTauriRuntime()) {
+    return {
+      county: '新竹市',
+      township: '東區',
+      lat: 24.807,
+      lon: 120.965,
+      source: 'preview',
+      note: '瀏覽器預覽模式模擬定位',
+    };
+  }
+  return invoke<DetectedLocation>('auto_detect_location');
+}
+
+export async function getWeatherBundle(
+  county: string,
+  township: string,
+  forceRefresh = false,
+): Promise<WeatherBundle> {
+  if (!isTauriRuntime()) {
+    return makePreviewBundle(county, township);
+  }
+  return invoke<WeatherBundle>('get_weather_bundle', { county, township, forceRefresh });
+}
+
+// ── Calendar Controller IPC ──────────────────────────────────────────────────
+
+export async function getTaiwanCalendarYear(
+  year: number,
+  forceRefresh = false,
+): Promise<CalendarYearData> {
+  if (!isTauriRuntime()) {
+    return makePreviewCalendarYear(year);
+  }
+  return invoke<CalendarYearData>('get_taiwan_calendar_year', { year, forceRefresh });
+}
+
+// ── Settings Controller IPC ──────────────────────────────────────────────────
+
+export async function getSuiteConfig(): Promise<SuiteConfig> {
+  if (!isTauriRuntime()) return loadPreviewConfig();
+  return invoke<SuiteConfig>('get_suite_config');
+}
+
+export async function saveGlobalSettings(global: GlobalSettings): Promise<WindowEffectState> {
+  if (!isTauriRuntime()) {
+    const cfg = loadPreviewConfig();
+    cfg.global = global;
+    savePreviewConfig(cfg);
+    return {
+      nativeCornerRadiusPx: global.cornerStyle === 'square' ? 0 : null,
+      supportsNativeRound: true,
+    };
+  }
+  return invoke<WindowEffectState>('save_global_settings', { global });
+}
+
+export async function saveWeatherConfig(weather: WeatherWidgetConfig): Promise<WindowEffectState> {
+  if (!isTauriRuntime()) {
+    const cfg = loadPreviewConfig();
+    cfg.weather = weather;
+    savePreviewConfig(cfg);
+    return { nativeCornerRadiusPx: null, supportsNativeRound: true };
+  }
+  return invoke<WindowEffectState>('save_weather_config', { weather });
+}
+
+export async function saveCalendarConfig(
+  calendar: CalendarWidgetConfig,
+): Promise<WindowEffectState> {
+  if (!isTauriRuntime()) {
+    const cfg = loadPreviewConfig();
+    cfg.calendar = calendar;
+    savePreviewConfig(cfg);
+    return { nativeCornerRadiusPx: null, supportsNativeRound: true };
+  }
+  return invoke<WindowEffectState>('save_calendar_config', { calendar });
+}
+
+export async function saveClockConfig(clock: ClockWidgetConfig): Promise<WindowEffectState> {
+  if (!isTauriRuntime()) {
+    const cfg = loadPreviewConfig();
+    cfg.clock = clock;
+    savePreviewConfig(cfg);
+    return { nativeCornerRadiusPx: null, supportsNativeRound: true };
+  }
+  return invoke<WindowEffectState>('save_clock_config', { clock });
+}
+
+export async function setClockClickThrough(enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) {
+    const cfg = loadPreviewConfig();
+    cfg.clock.clickThrough = enabled;
+    savePreviewConfig(cfg);
+    return;
+  }
+  return invoke<void>('set_clock_click_through', { enabled });
+}
+
+export async function applyWindowAppearance(widgetId: string): Promise<WindowEffectState> {
+  if (!isTauriRuntime()) {
+    return { nativeCornerRadiusPx: null, supportsNativeRound: true };
+  }
+  return invoke<WindowEffectState>('apply_window_appearance', { widgetId });
+}
+
+export async function setWidgetAlwaysOnTop(widgetId: string, enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('set_widget_always_on_top', { widgetId, enabled });
+}
+
+// ── Window & Suite Controller IPC ────────────────────────────────────────────
+
+export async function listWidgets(): Promise<WidgetDescriptor[]> {
+  if (!isTauriRuntime()) {
+    return [
+      {
+        id: 'weather',
+        windowLabel: 'main',
+        title: '臺灣鄉鎮天氣',
+        description: '鄉鎮預報、即時測站、陣風、環境部 AQI 與 NCDR 精準警特報',
+        defaultWidth: 360,
+        defaultHeight: 376,
+        implemented: true,
+      },
+      {
+        id: 'calendar',
+        windowLabel: 'widget-calendar',
+        title: '臺灣行事曆',
+        description: '同步政府辦公日曆表，自動標示國定假日紅字、連假與補行上班日',
+        defaultWidth: 348,
+        defaultHeight: 392,
+        implemented: true,
+      },
+      {
+        id: 'clock',
+        windowLabel: 'widget-clock',
+        title: '桌面時鐘',
+        description: '寫實實體鐘、玻璃實體鐘、電子鐘與純數字鐘，支援全透明光暈與滑鼠穿透',
+        defaultWidth: 300,
+        defaultHeight: 300,
+        implemented: true,
+      },
+    ];
+  }
+  return invoke<WidgetDescriptor[]>('list_widgets');
+}
+
+export async function getVisibleWidgets(): Promise<string[]> {
+  if (!isTauriRuntime()) return ['weather', 'calendar', 'clock'];
+  return invoke<string[]>('get_visible_widgets');
+}
+
+export async function openWidget(widgetId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('open_widget', { widgetId });
+}
+
+export async function toggleWidget(widgetId: string): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  return invoke<boolean>('toggle_widget', { widgetId });
+}
+
+export async function openSettingsCenter(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('open_settings_center');
+}
+
+export async function hideToTray(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('hide_to_tray');
+}
+
+export async function closeCurrentWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('close_current_window');
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  return invoke<void>('open_external_url', { url });
+}
+
+export async function startWindowDrag(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().startDragging();
+  } catch {
+    // Ignore if drag is interrupted
+  }
+}
+
+export async function resizeWidgetWindow(width: number, height: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    const win = getCurrentWindow();
+    await win.setSize(new LogicalSize(Math.round(width), Math.round(height)));
+  } catch {
+    // Ignore on platforms where programmatic resize is restricted
+  }
+}
+
+export async function listenSuiteEvents(handlers: {
+  onConfigUpdated?: (cfg: SuiteConfig) => void;
+  onTrayRefresh?: () => void;
+  onTrayTogglePin?: () => void;
+}): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const unsubs: Array<() => void> = [];
+  if (handlers.onConfigUpdated) {
+    unsubs.push(
+      await listen<SuiteConfig>('suite-config-updated', (ev) => {
+        handlers.onConfigUpdated?.(ev.payload);
+      }),
+    );
+  }
+  if (handlers.onTrayRefresh) {
+    unsubs.push(await listen('tray-refresh', () => handlers.onTrayRefresh?.()));
+  }
+  if (handlers.onTrayTogglePin) {
+    unsubs.push(await listen('tray-toggle-pin', () => handlers.onTrayTogglePin?.()));
+  }
+  return () => {
+    for (const u of unsubs) u();
+  };
+}

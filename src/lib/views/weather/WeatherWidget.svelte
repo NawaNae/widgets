@@ -1,0 +1,654 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import {
+    applyWindowAppearance,
+    getSuiteConfig,
+    getWeatherBundle,
+    hideToTray,
+    isTauriRuntime,
+    listenSuiteEvents,
+    openExternalUrl,
+    openSettingsCenter,
+    openWidget,
+    resizeWidgetWindow,
+    saveWeatherConfig,
+    setWidgetAlwaysOnTop,
+  } from '../../controllers/ipc';
+  import {
+    DEFAULT_SUITE_CONFIG,
+    resolveAppearance,
+    type SuiteConfig,
+    type WeatherWidgetConfig,
+    type WindowEffectState,
+  } from '../../models/settings';
+  import type { WeatherAlert, WeatherBundle } from '../../models/weather';
+  import WidgetHeader from '../shared/WidgetHeader.svelte';
+  import HeroWeather from './HeroWeather.svelte';
+  import HourlyForecast from './HourlyForecast.svelte';
+  import DailyForecast from './DailyForecast.svelte';
+  import AlertModal from './AlertModal.svelte';
+  import LocationPicker from './LocationPicker.svelte';
+  import WeatherSettingsSheet from './WeatherSettingsSheet.svelte';
+
+  type ActiveTab = 'hourly' | 'daily';
+
+  const BASE_WIDTH = 360;
+
+  let suiteConfig = $state<SuiteConfig>(structuredClone(DEFAULT_SUITE_CONFIG));
+  let effectState = $state<WindowEffectState>({
+    nativeCornerRadiusPx: null,
+    supportsNativeRound: true,
+  });
+  let bundle = $state<WeatherBundle | null>(null);
+  let loading = $state(true);
+  let errorMsg = $state<string | null>(null);
+
+  let activeTab = $state<ActiveTab>('hourly');
+  let showLocation = $state(false);
+  let showSettings = $state(false);
+  let activeAlertModal = $state<{ open: boolean; alert: WeatherAlert | null }>({
+    open: false,
+    alert: null,
+  });
+
+  // Live viewport width tracking so shrinking the window manually scales typography/UI smoothly
+  let rootEl = $state<HTMLElement | null>(null);
+  let shellEl = $state<HTMLElement | null>(null);
+  let contentMeasureEl = $state<HTMLElement | null>(null);
+  let footerEl = $state<HTMLElement | null>(null);
+  let viewportWidth = $state(BASE_WIDTH);
+
+  const weather = $derived(suiteConfig.weather);
+  const appearance = $derived(resolveAppearance(suiteConfig.global, suiteConfig.weather.overrides));
+
+  const effectiveUiScale = $derived(() => {
+    const target = appearance.widgetScale;
+    if (!isTauriRuntime()) return target;
+    // If user manually dragged window narrower than configured scale, shrink proportionally
+    const fitWidthScale = viewportWidth / BASE_WIDTH;
+    const clamped = Math.min(target, fitWidthScale);
+    return Math.max(0.68, Math.min(1.25, clamped));
+  });
+
+  const nativeRadiusCss = $derived(
+    effectState.nativeCornerRadiusPx !== null
+      ? `--native-radius-shell: ${effectState.nativeCornerRadiusPx}px;`
+      : '',
+  );
+
+  async function refreshWeather(force = false) {
+    loading = true;
+    errorMsg = null;
+    try {
+      bundle = await getWeatherBundle(weather.county, weather.township, force);
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : String(err);
+    } finally {
+      loading = false;
+      void syncWindowSize();
+    }
+  }
+
+  function computeTargetHeight(): number {
+    if (showSettings || showLocation || activeAlertModal.open) {
+      return 540;
+    }
+    if (activeTab === 'daily') {
+      return 526;
+    }
+    const base = weather.showExtraMetrics ? 372 : 308;
+    return weather.showHourlyChart ? base + 34 : base;
+  }
+
+  async function syncWindowSize() {
+    const scale = appearance.widgetScale;
+    if (showSettings || showLocation || activeAlertModal.open) {
+      void resizeWidgetWindow(BASE_WIDTH * scale, 540 * scale);
+      return;
+    }
+    await tick();
+    let targetH = computeTargetHeight();
+    if (shellEl && contentMeasureEl && footerEl) {
+      const headerEl = shellEl.querySelector('header');
+      const headerH = headerEl ? headerEl.getBoundingClientRect().height : 42;
+      const contentH = contentMeasureEl.offsetHeight;
+      const footerH = footerEl.offsetHeight;
+      // Normalize measured heights against current zoom so we get unscaled logical pixels
+      const z = effectiveUiScale() || 1;
+      const measured = Math.ceil(headerH / z + contentH + footerH + 2);
+      if (measured >= 220 && measured <= 680) {
+        targetH = measured;
+      }
+    }
+    void resizeWidgetWindow(BASE_WIDTH * scale, targetH * scale);
+  }
+
+  async function updateWeatherConfig(patch: Partial<WeatherWidgetConfig>) {
+    const prev = suiteConfig.weather;
+    const nextWeather: WeatherWidgetConfig = { ...prev, ...patch };
+    suiteConfig = { ...suiteConfig, weather: nextWeather };
+
+    effectState = await saveWeatherConfig(nextWeather);
+
+    const needsRefetch =
+      patch.county !== undefined ||
+      patch.township !== undefined ||
+      patch.useLiveObs !== undefined ||
+      patch.moenvApiKey !== undefined;
+
+    if (needsRefetch) {
+      await refreshWeather(patch.moenvApiKey !== undefined);
+    }
+    syncWindowSize();
+  }
+
+  async function handleSelectLocation(county: string, township: string) {
+    showLocation = false;
+    await updateWeatherConfig({ county, township });
+  }
+
+  async function handleTogglePin() {
+    const nextPin = !appearance.alwaysOnTop;
+    await setWidgetAlwaysOnTop('weather', nextPin);
+    if (suiteConfig.weather.overrides.enabled) {
+      suiteConfig = {
+        ...suiteConfig,
+        weather: {
+          ...suiteConfig.weather,
+          overrides: { ...suiteConfig.weather.overrides, alwaysOnTop: nextPin },
+        },
+      };
+    } else {
+      suiteConfig = {
+        ...suiteConfig,
+        global: { ...suiteConfig.global, alwaysOnTop: nextPin },
+      };
+    }
+  }
+
+  function setTab(tab: ActiveTab) {
+    activeTab = tab;
+    syncWindowSize();
+  }
+
+  function toggleHourlyChart() {
+    void updateWeatherConfig({ showHourlyChart: !weather.showHourlyChart });
+  }
+
+  function openSettings() {
+    showSettings = true;
+    syncWindowSize();
+  }
+
+  function closeSettings() {
+    showSettings = false;
+    syncWindowSize();
+  }
+
+  function openLocation() {
+    showLocation = true;
+    syncWindowSize();
+  }
+
+  function closeLocation() {
+    showLocation = false;
+    syncWindowSize();
+  }
+
+  function openAlertDetail(alert: WeatherAlert | null) {
+    activeAlertModal = { open: true, alert };
+    syncWindowSize();
+  }
+
+  function closeAlertDetail() {
+    activeAlertModal = { open: false, alert: null };
+    syncWindowSize();
+  }
+
+  function handleKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      if (showSettings) closeSettings();
+      else if (showLocation) closeLocation();
+      else if (activeAlertModal.open) closeAlertDetail();
+    }
+  }
+
+  const inBrowserPreview = !isTauriRuntime();
+
+  onMount(() => {
+    let cleanupEvents: (() => void) | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let ro: ResizeObserver | undefined;
+
+    if (rootEl && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.contentRect.width > 0) {
+            viewportWidth = entry.contentRect.width;
+          }
+        }
+      });
+      ro.observe(rootEl);
+    }
+
+    (async () => {
+      suiteConfig = await getSuiteConfig();
+      effectState = await applyWindowAppearance('weather');
+      syncWindowSize();
+      await refreshWeather(false);
+
+      cleanupEvents = await listenSuiteEvents({
+        onConfigUpdated: (updated) => {
+          const prevScale = appearance.widgetScale;
+          const prevFont = appearance.fontScale;
+          suiteConfig = updated;
+          void applyWindowAppearance('weather').then((st) => {
+            effectState = st;
+          });
+          const nextApp = resolveAppearance(updated.global, updated.weather.overrides);
+          if (
+            Math.abs(nextApp.widgetScale - prevScale) > 0.001 ||
+            Math.abs(nextApp.fontScale - prevFont) > 0.001
+          ) {
+            void syncWindowSize();
+          }
+        },
+        onTrayRefresh: () => void refreshWeather(true),
+        onTrayTogglePin: () => void handleTogglePin(),
+      });
+
+      timer = setInterval(
+        () => void refreshWeather(false),
+        Math.max(5, suiteConfig.weather.refreshMinutes) * 60 * 1000,
+      );
+    })();
+
+    return () => {
+      ro?.disconnect();
+      cleanupEvents?.();
+      if (timer) clearInterval(timer);
+    };
+  });
+</script>
+
+<svelte:window onkeydown={handleKeydown} />
+
+<main
+  bind:this={rootEl}
+  class="widget-root theme-{appearance.theme}"
+  class:backdrop-transparent-glow={appearance.backdropMode === 'transparent-glow'}
+  class:browser-stage={inBrowserPreview}
+  style="--font-scale: {appearance.fontScale}; --glass-opacity: {appearance.glassOpacity}; --glow-color: {appearance.glowColor}; --glow-strength: {appearance.glowStrength}; {nativeRadiusCss}"
+>
+  <div
+    bind:this={shellEl}
+    class="widget-shell"
+    style="zoom: {effectiveUiScale()}; {inBrowserPreview ? `width: ${BASE_WIDTH}px; height: ${computeTargetHeight()}px;` : ''}"
+  >
+    <div class="sheen-layer" aria-hidden="true"></div>
+
+    <div class="glow-scope">
+      <WidgetHeader
+        county={weather.county}
+        township={weather.township}
+        alerts={bundle?.alerts ?? []}
+        allActiveAlerts={bundle?.allActiveAlerts ?? []}
+        alwaysOnTop={appearance.alwaysOnTop}
+        {loading}
+        onOpenLocation={openLocation}
+        onSelectAlert={(a) => openAlertDetail(a)}
+        onOpenAllAlerts={() => openAlertDetail(null)}
+        onTogglePin={handleTogglePin}
+        onRefresh={() => refreshWeather(true)}
+        onOpenSettings={openSettings}
+        onHide={() => void hideToTray()}
+      />
+    </div>
+
+    <div class="widget-content thin-scroll glow-scope">
+      <div class="content-measure" bind:this={contentMeasureEl}>
+      {#if errorMsg && !bundle}
+        <div class="error-box card-surface">
+          <div class="t-body">無法取得氣象資料</div>
+          <div class="t-caption">{errorMsg}</div>
+          <button type="button" class="retry-btn" onclick={() => refreshWeather(true)}>
+            重新連線
+          </button>
+        </div>
+      {:else if !bundle}
+        <div class="skeleton-wrap">
+          <div class="sk-hero"></div>
+          <div class="sk-grid">
+            <div class="sk-box"></div>
+            <div class="sk-box"></div>
+            <div class="sk-box"></div>
+            <div class="sk-box"></div>
+          </div>
+          <div class="sk-bar"></div>
+        </div>
+      {:else}
+        <HeroWeather
+          current={bundle.current}
+          aqi={bundle.aqi}
+          showExtraMetrics={weather.showExtraMetrics}
+          onOpenAqiUrl={(u) => void openExternalUrl(u)}
+        />
+
+        <!-- Streamlined 2-Tab Bar + Inline Curve Toggle -->
+        <div class="tab-bar-wrap">
+          <div class="tab-bar" role="tablist" aria-label="預報檢視模式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'hourly'}
+              class="tab-pill"
+              class:active={activeTab === 'hourly'}
+              onclick={() => setTab('hourly')}
+            >
+              逐時預報
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'daily'}
+              class="tab-pill"
+              class:active={activeTab === 'daily'}
+              onclick={() => setTab('daily')}
+            >
+              7日預報
+            </button>
+          </div>
+
+          {#if activeTab === 'hourly'}
+            <button
+              type="button"
+              class="curve-toggle"
+              class:active={weather.showHourlyChart}
+              onclick={toggleHourlyChart}
+              aria-pressed={weather.showHourlyChart}
+              title={weather.showHourlyChart ? '隱藏溫度趨勢曲線' : '顯示溫度趨勢曲線'}
+            >
+              <svg viewBox="0 0 16 12" width="13" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <path d="M1.5 9.5 C4.5 9.5, 5 2.5, 8 4.5 C11 6.5, 11.5 2, 14.5 2.5" />
+              </svg>
+              <span>曲線</span>
+            </button>
+          {/if}
+        </div>
+
+        <div class="forecast-section">
+          {#if activeTab === 'hourly'}
+            <HourlyForecast hourly={bundle.hourly} showChart={weather.showHourlyChart} />
+          {:else}
+            <DailyForecast daily={bundle.daily} />
+          {/if}
+        </div>
+      {/if}
+      </div>
+    </div>
+
+    <footer class="widget-footer glow-scope" bind:this={footerEl}>
+      <span class="t-caption">
+        {#if bundle}
+          更新於 {bundle.updatedAt} · {bundle.current.obsStation ? `測站 ${bundle.current.obsStation}` : '氣象署鄉鎮預報'}
+        {:else}
+          連線臺灣中央氣象署中...
+        {/if}
+      </span>
+      {#if bundle && bundle.alerts.length > 0}
+        <button
+          type="button"
+          class="footer-alert-link"
+          onclick={() => openAlertDetail(bundle!.alerts[0])}
+        >
+          {bundle.alerts.length} 則地區特報 ▸
+        </button>
+      {/if}
+    </footer>
+
+    {#if activeAlertModal.open && bundle}
+      <AlertModal
+        selectedAlert={activeAlertModal.alert}
+        matchedAlerts={bundle.alerts}
+        allActiveAlerts={bundle.allActiveAlerts}
+        locationLabel="{bundle.location.county} {bundle.location.township}"
+        onClose={closeAlertDetail}
+        onOpenUrl={(u) => void openExternalUrl(u)}
+      />
+    {/if}
+
+    {#if showLocation}
+      <LocationPicker
+        currentCounty={weather.county}
+        currentTownship={weather.township}
+        onSelect={handleSelectLocation}
+        onClose={closeLocation}
+      />
+    {/if}
+
+    {#if showSettings}
+      <WeatherSettingsSheet
+        globalSettings={suiteConfig.global}
+        weatherConfig={suiteConfig.weather}
+        onUpdateWeather={(patch) => void updateWeatherConfig(patch)}
+        onOpenGlobalCenter={() => void openSettingsCenter()}
+        onOpenWidget={(id) => void openWidget(id)}
+        onClose={closeSettings}
+      />
+    {/if}
+  </div>
+</main>
+
+<style>
+  .widget-root {
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    display: flex;
+  }
+
+  .widget-root.browser-stage {
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at 20% 20%, #3b82f6 0%, #1e293b 45%, #0f172a 100%);
+    padding: 24px;
+  }
+
+  .widget-shell {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface-shell);
+    border-radius: var(--radius-shell);
+    border: 1px solid var(--border-outer);
+    box-shadow: var(--shell-shadow);
+    overflow: hidden;
+  }
+
+  .sheen-layer {
+    position: absolute;
+    inset: 0;
+    background: var(--shell-sheen);
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  .widget-content {
+    position: relative;
+    z-index: 2;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .content-measure {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .tab-bar-wrap {
+    padding: 0 14px 7px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .tab-bar {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 3px;
+    padding: 3px;
+    background: var(--surface-card);
+    border: 1px solid var(--border-inner);
+    border-radius: var(--radius-pill);
+  }
+
+  .tab-pill {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    padding: 5px 6px;
+    border-radius: calc(var(--radius-pill) - 2px);
+    cursor: pointer;
+    transition: background 150ms ease, color 150ms ease;
+  }
+
+  .tab-pill:hover {
+    color: var(--text-primary);
+  }
+
+  .tab-pill.active {
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
+  }
+
+  .curve-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    padding: 6px 9px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-inner);
+    background: var(--surface-card);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+
+  .curve-toggle:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
+
+  .curve-toggle.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+  }
+
+  .forecast-section {
+    padding: 0 14px 6px;
+  }
+
+  .widget-footer {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 14px 6px;
+    border-top: 1px solid var(--border-inner);
+  }
+
+  .footer-alert-link {
+    border: none;
+    background: transparent;
+    color: var(--alert-yellow-fg);
+    font-family: inherit;
+    font-size: var(--fs-micro);
+    font-weight: 650;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .footer-alert-link:hover {
+    text-decoration: underline;
+  }
+
+  .error-box {
+    margin: 24px 14px;
+    padding: 18px 14px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .retry-btn {
+    border: none;
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
+    font-family: inherit;
+    font-size: var(--fs-caption);
+    font-weight: 650;
+    padding: 6px 14px;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+  }
+
+  .skeleton-wrap {
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .sk-hero,
+  .sk-box,
+  .sk-bar {
+    border-radius: var(--radius-card);
+    background: var(--surface-card);
+    animation: sk-pulse 1.5s ease-in-out infinite;
+  }
+
+  .sk-hero {
+    height: 64px;
+  }
+
+  .sk-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+
+  .sk-box {
+    height: 44px;
+  }
+
+  .sk-bar {
+    height: 36px;
+  }
+
+  @keyframes sk-pulse {
+    0%,
+    100% {
+      opacity: 0.45;
+    }
+    50% {
+      opacity: 0.85;
+    }
+  }
+</style>

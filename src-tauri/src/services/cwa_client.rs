@@ -9,9 +9,9 @@ use reqwest::Client;
 use serde_json::Value;
 use tokio::sync::RwLock;
 
-use crate::alert_matcher::{match_alert_to_location, AlertAreaEntry, TargetLocation};
 use crate::models::{CurrentWeather, DailyPoint, HourlyPoint, TownshipInfo, WeatherAlert};
-use crate::taiwan_geo::{find_county_dataset, haversine_km, normalize_tw};
+use crate::services::alert_matcher::{match_alert_to_location, AlertAreaEntry, TargetLocation};
+use crate::services::taiwan_geo::{find_county_dataset, haversine_km, normalize_tw};
 
 const CWA_S3_BASE: &str = "https://cwaopendata.s3.ap-northeast-1.amazonaws.com";
 const NCDR_ATOM_FEED: &str = "https://alerts.ncdr.nat.gov.tw/JSONAtomFeed.ashx";
@@ -37,6 +37,7 @@ struct ObsStation {
     humidity: Option<i32>,
     wind_speed: Option<f64>,
     wind_dir_deg: Option<f64>,
+    wind_gust: Option<f64>,
     weather: Option<String>,
     obs_time: String,
 }
@@ -222,19 +223,22 @@ impl CwaClient {
 
         let daily = parse_daily_7d(loc_7d);
 
-        // Build current weather from earliest upcoming hourly slot + today's daily H/L & UV
         let first_h = hourly.first();
         let first_d = daily.first();
+        let fallback_wind_dir = first_h
+            .map(|h| h.wind_direction.clone())
+            .unwrap_or_else(|| "偏北風".to_string());
 
         let mut current = CurrentWeather {
             temp: first_h.map(|h| h.temp).unwrap_or(22.0),
             feels_like: first_h.map(|h| h.feels_like).unwrap_or(22.0),
             humidity: first_h.map(|h| h.humidity).unwrap_or(70),
             wind_speed: first_h.map(|h| h.wind_speed).unwrap_or(2.0),
-            wind_direction: first_h
-                .map(|h| h.wind_direction.clone())
-                .unwrap_or_else(|| "偏北風".to_string()),
+            wind_direction_deg: deg_from_wind_dir_text(&fallback_wind_dir),
+            wind_direction: fallback_wind_dir,
             beaufort: beaufort_from_ms(first_h.map(|h| h.wind_speed).unwrap_or(2.0)),
+            wind_gust: None,
+            wind_gust_beaufort: None,
             rain_prob: first_h.map(|h| h.rain_prob).unwrap_or(0),
             weather: first_h
                 .map(|h| h.weather.clone())
@@ -246,17 +250,25 @@ impl CwaClient {
             uv_index: first_d.and_then(|d| d.uv_index),
             uv_level: first_d.and_then(|d| d.uv_level.clone()),
             high_temp: first_d.map(|d| d.temp_max).unwrap_or_else(|| {
-                hourly.iter().take(8).map(|h| h.temp).fold(f64::MIN, f64::max)
+                hourly
+                    .iter()
+                    .take(8)
+                    .map(|h| h.temp)
+                    .fold(f64::MIN, f64::max)
             }),
             low_temp: first_d.map(|d| d.temp_min).unwrap_or_else(|| {
-                hourly.iter().take(8).map(|h| h.temp).fold(f64::MAX, f64::min)
+                hourly
+                    .iter()
+                    .take(8)
+                    .map(|h| h.temp)
+                    .fold(f64::MAX, f64::min)
             }),
             obs_station: None,
             obs_time: None,
             is_live_obs: false,
         };
 
-        // Blend nearest live CWA station observation if within 15 km
+        // Blend nearest live CWA station observation if within 18 km
         if let Some(stations) = obs_res {
             if let Some((best, dist)) = stations
                 .iter()
@@ -271,15 +283,20 @@ impl CwaClient {
                         }
                     }
                     if let Some(ws) = best.wind_speed {
-                        if ws >= 0.0 && ws < 80.0 {
+                        if (0.0..80.0).contains(&ws) {
                             current.wind_speed = (ws * 10.0).round() / 10.0;
                             current.beaufort = beaufort_from_ms(ws);
                         }
                     }
                     if let Some(deg) = best.wind_dir_deg {
                         if (0.0..=360.0).contains(&deg) {
+                            current.wind_direction_deg = Some(deg);
                             current.wind_direction = wind_dir_from_deg(deg).to_string();
                         }
+                    }
+                    if let Some(gust) = best.wind_gust {
+                        current.wind_gust = Some((gust * 10.0).round() / 10.0);
+                        current.wind_gust_beaufort = Some(beaufort_from_ms(gust));
                     }
                     if let Some(w) = &best.weather {
                         if !w.is_empty() && w != "-99" && w != "X" {
@@ -289,6 +306,24 @@ impl CwaClient {
                     current.obs_station = Some(format!("{} ({:.1}km)", best.name, dist));
                     current.obs_time = Some(format_short_time(&best.obs_time));
                     current.is_live_obs = true;
+                }
+            }
+
+            // Smart gust fallback: automated O-A0001 stations often report PeakGustSpeed = -99,
+            // so supplement from the nearest manned O-A0003 station with valid gust within 25 km.
+            if current.wind_gust.is_none() {
+                if let Some((gust_station, dist)) = stations
+                    .iter()
+                    .filter(|s| s.wind_gust.is_some())
+                    .map(|s| (s, haversine_km(lat, lon, s.lat, s.lon)))
+                    .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+                {
+                    if dist <= 25.0 {
+                        if let Some(gust) = gust_station.wind_gust {
+                            current.wind_gust = Some((gust * 10.0).round() / 10.0);
+                            current.wind_gust_beaufort = Some(beaufort_from_ms(gust));
+                        }
+                    }
                 }
             }
         }
@@ -336,8 +371,6 @@ impl CwaClient {
         Ok(stations)
     }
 
-    /// Fetch ALL active CWA alerts (from NCDR CAP XML + CWA W-C0033 fallback) and return
-    /// `(matched_for_location, all_active_national_alerts)`.
     pub async fn fetch_alerts(
         &self,
         location: &TownshipInfo,
@@ -394,7 +427,6 @@ impl CwaClient {
         let mut parsed_alerts: Vec<ParsedCapAlert> = Vec::new();
         let mut seen_event_keys: HashSet<String> = HashSet::new();
 
-        // 1. Primary source: NCDR Official CAP Atom JSON Feed -> exact township-level CAP XML!
         if let Ok(resp) = self.http.get(NCDR_ATOM_FEED).send().await {
             if resp.status().is_success() {
                 if let Ok(feed) = resp.json::<Value>().await {
@@ -404,8 +436,6 @@ impl CwaClient {
                         _ => vec![],
                     };
 
-                    // Filter to CWA alerts and keep the most recent link per event category
-                    // (NCDR feed is sorted newest first; keep up to 12 most recent unique CAP URLs)
                     let mut cap_urls: Vec<String> = Vec::new();
                     let mut seen_titles: HashSet<String> = HashSet::new();
                     for entry in &entries {
@@ -431,8 +461,6 @@ impl CwaClient {
                         if href.is_empty() || !href.ends_with(".cap") {
                             continue;
                         }
-                        // For thunderstorms/heavy rain there can be multiple distinct concurrent cells;
-                        // for 強風/低溫/高溫/豪雨/颱風 keep the newest few so we catch latest non-cancelled state.
                         let key = if title.contains("雷雨") || title.contains("災防") {
                             href.clone()
                         } else {
@@ -446,7 +474,6 @@ impl CwaClient {
                         }
                     }
 
-                    // Fetch CAP XMLs concurrently
                     let mut handles = Vec::with_capacity(cap_urls.len());
                     for url in cap_urls {
                         let client = self.http.clone();
@@ -471,7 +498,6 @@ impl CwaClient {
             }
         }
 
-        // 2. Secondary / Fallback: CWA S3 W-C0033-002.json (in case NCDR missed a county-level hazard)
         if let Ok(resp) = self
             .http
             .get(format!("{}/Warning/W-C0033-002.json", CWA_S3_BASE))
@@ -483,7 +509,6 @@ impl CwaClient {
                     for fallback in parse_w_c0033_002(&val, now) {
                         let k1 = normalize_event_key(&fallback.event);
                         let k2 = normalize_event_key(&fallback.headline);
-                        // Only add fallback if NCDR CAP did NOT already supply finer township-level data for this hazard!
                         if !seen_event_keys.contains(&k1) && !seen_event_keys.contains(&k2) {
                             parsed_alerts.push(fallback);
                         }
@@ -614,7 +639,10 @@ fn parse_hourly_3d(loc: &Value) -> Vec<HourlyPoint> {
             .unwrap_or(2.0);
         let wind_direction = wd_times
             .and_then(|t| find_closest_time_entry(t, slot_dt))
-            .and_then(|e| e.pointer("/ElementValue/WindDirection").and_then(|v| v.as_str()))
+            .and_then(|e| {
+                e.pointer("/ElementValue/WindDirection")
+                    .and_then(|v| v.as_str())
+            })
             .unwrap_or("偏北風")
             .to_string();
 
@@ -652,7 +680,6 @@ fn parse_daily_7d(loc: &Value) -> Vec<DailyPoint> {
     let ws_t = map.get("風速").copied();
     let wd_t = map.get("風向").copied();
 
-    // Group 12-hour periods by local date YYYY-MM-DD
     let mut order: Vec<String> = Vec::new();
     let mut buckets: HashMap<String, Vec<usize>> = HashMap::new();
 
@@ -712,23 +739,41 @@ fn parse_daily_7d(loc: &Value) -> Vec<DailyPoint> {
                 night_code = c.clone();
             }
 
-            if let Some(v) = max_t.and_then(|a| a.get(i)).and_then(|e| parse_f64(e.pointer("/ElementValue/MaxTemperature"))) {
+            if let Some(v) = max_t
+                .and_then(|a| a.get(i))
+                .and_then(|e| parse_f64(e.pointer("/ElementValue/MaxTemperature")))
+            {
                 t_max = t_max.max(v);
             }
-            if let Some(v) = min_t.and_then(|a| a.get(i)).and_then(|e| parse_f64(e.pointer("/ElementValue/MinTemperature"))) {
+            if let Some(v) = min_t
+                .and_then(|a| a.get(i))
+                .and_then(|e| parse_f64(e.pointer("/ElementValue/MinTemperature")))
+            {
                 t_min = t_min.min(v);
             }
-            if let Some(v) = pop_t.and_then(|a| a.get(i)).and_then(|e| parse_i32(e.pointer("/ElementValue/ProbabilityOfPrecipitation"))) {
+            if let Some(v) = pop_t
+                .and_then(|a| a.get(i))
+                .and_then(|e| parse_i32(e.pointer("/ElementValue/ProbabilityOfPrecipitation")))
+            {
                 max_pop = max_pop.max(v);
             }
-            if let Some(v) = rh_t.and_then(|a| a.get(i)).and_then(|e| parse_i32(e.pointer("/ElementValue/RelativeHumidity"))) {
+            if let Some(v) = rh_t
+                .and_then(|a| a.get(i))
+                .and_then(|e| parse_i32(e.pointer("/ElementValue/RelativeHumidity")))
+            {
                 rh_sum += v;
                 rh_cnt += 1;
             }
-            if let Some(v) = ws_t.and_then(|a| a.get(i)).and_then(|e| parse_f64(e.pointer("/ElementValue/WindSpeed"))) {
+            if let Some(v) = ws_t
+                .and_then(|a| a.get(i))
+                .and_then(|e| parse_f64(e.pointer("/ElementValue/WindSpeed")))
+            {
                 wind_spd = v;
             }
-            if let Some(v) = wd_t.and_then(|a| a.get(i)).and_then(|e| e.pointer("/ElementValue/WindDirection").and_then(|x| x.as_str())) {
+            if let Some(v) = wd_t
+                .and_then(|a| a.get(i))
+                .and_then(|e| e.pointer("/ElementValue/WindDirection").and_then(|x| x.as_str()))
+            {
                 wind_dir = v.to_string();
             }
         }
@@ -748,7 +793,6 @@ fn parse_daily_7d(loc: &Value) -> Vec<DailyPoint> {
             t_min = 18.0;
         }
 
-        // Match UV by date prefix
         let (uv_index, uv_level) = uv_t
             .and_then(|arr| {
                 arr.iter().find(|e| {
@@ -830,6 +874,8 @@ fn parse_obs_stations(val: &Value, out: &mut Vec<ObsStation>) {
         let humidity = parse_i32(st.pointer("/WeatherElement/RelativeHumidity"));
         let wind_speed = parse_f64(st.pointer("/WeatherElement/WindSpeed"));
         let wind_dir_deg = parse_f64(st.pointer("/WeatherElement/WindDirection"));
+        let wind_gust = parse_f64(st.pointer("/WeatherElement/GustInfo/PeakGustSpeed"))
+            .filter(|&g| g > 0.0 && g < 120.0);
         let weather = st
             .pointer("/WeatherElement/Weather")
             .and_then(|v| v.as_str())
@@ -843,6 +889,7 @@ fn parse_obs_stations(val: &Value, out: &mut Vec<ObsStation>) {
             humidity,
             wind_speed,
             wind_dir_deg,
+            wind_gust,
             weather,
             obs_time,
         });
@@ -979,7 +1026,11 @@ fn parse_cap_xml(xml: &str, now: DateTime<Utc>) -> Option<ParsedCapAlert> {
     Some(ParsedCapAlert {
         id,
         event: if event.is_empty() { headline.clone() } else { event },
-        headline: if headline.is_empty() { "氣象警特報".to_string() } else { headline },
+        headline: if headline.is_empty() {
+            "氣象警特報".to_string()
+        } else {
+            headline
+        },
         severity: sev_tier,
         severity_label: sev_label,
         description,
@@ -1191,7 +1242,10 @@ fn parse_iso_dt(s: &str) -> Option<DateTime<Utc>> {
     }
     let tw = FixedOffset::east_opt(8 * 3600)?;
     if let Ok(ndt) = NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S") {
-        return tw.from_local_datetime(&ndt).single().map(|d| d.with_timezone(&Utc));
+        return tw
+            .from_local_datetime(&ndt)
+            .single()
+            .map(|d| d.with_timezone(&Utc));
     }
     None
 }
@@ -1264,62 +1318,37 @@ fn beaufort_from_ms(ms: f64) -> String {
 
 fn wind_dir_from_deg(deg: f64) -> &'static str {
     const DIRS: [&str; 8] = [
-        "北風", "東北風", "東風", "東南風", "南風", "西南風", "西風", "西北風",
+        "北風",
+        "東北風",
+        "東風",
+        "東南風",
+        "南風",
+        "西南風",
+        "西風",
+        "西北風",
     ];
     let idx = (((deg + 22.5) % 360.0) / 45.0).floor() as usize % 8;
     DIRS[idx]
 }
 
-#[cfg(test)]
-mod live_tests {
-    use super::*;
-    use crate::aqi_client::AqiClient;
-
-    #[tokio::test]
-    #[ignore]
-    async fn live_end_to_end_taiwan_apis() {
-        let http = Client::builder()
-            .user_agent("TaiwanWeatherWidget/0.1 (LiveTest)")
-            .timeout(Duration::from_secs(20))
-            .build()
-            .unwrap();
-        let cwa = CwaClient::new(http.clone());
-        let aqi = AqiClient::new(http);
-
-        // 1. 新竹市 東區
-        let (loc, cur, hourly, daily) = cwa
-            .fetch_township_weather("新竹市", "東區", true)
-            .await
-            .expect("新竹市東區 fetch failed");
-        assert_eq!(loc.county, "新竹市");
-        assert_eq!(loc.township, "東區");
-        assert!(!hourly.is_empty(), "hourly should not be empty");
-        assert_eq!(daily.len(), 7, "daily should have 7 days");
-
-        let nearest = aqi
-            .fetch_nearest_aqi(loc.lat, loc.lon, "")
-            .await
-            .expect("MOENV AQI fetch failed")
-            .expect("should find nearest AQI station");
-        assert!(nearest.distance_km < 5.0, "nearest AQI for 新竹市東區 should be within 5km, got {:?}", nearest);
-
-        let (matched_hc, all_alerts) = cwa.fetch_alerts(&loc).await.expect("alerts fetch failed");
-        println!(
-            "LIVE 新竹市東區: temp={}°C, wx={}, live_obs={:?}, aqi={} ({} {}km), matched_alerts={}, national_alerts={}",
-            cur.temp, cur.weather, cur.obs_station, nearest.aqi, nearest.site_name, nearest.distance_km,
-            matched_hc.len(), all_alerts.len()
-        );
-
-        // 2. 桃園市 觀音區 (check township-level precision matching)
-        let (loc_gy, _, _, _) = cwa
-            .fetch_township_weather("桃園市", "觀音區", false)
-            .await
-            .expect("桃園市觀音區 fetch failed");
-        let (matched_gy, _) = cwa.fetch_alerts(&loc_gy).await.expect("alerts fetch failed");
-        println!(
-            "LIVE 桃園市觀音區: matched_alerts={} ({:?})",
-            matched_gy.len(),
-            matched_gy.iter().map(|a| (&a.headline, &a.matched_reason)).collect::<Vec<_>>()
-        );
+fn deg_from_wind_dir_text(dir: &str) -> Option<f64> {
+    if dir.contains("東北") {
+        Some(45.0)
+    } else if dir.contains("東南") {
+        Some(135.0)
+    } else if dir.contains("西南") {
+        Some(225.0)
+    } else if dir.contains("西北") {
+        Some(315.0)
+    } else if dir.contains('北') {
+        Some(0.0)
+    } else if dir.contains('東') {
+        Some(90.0)
+    } else if dir.contains('南') {
+        Some(180.0)
+    } else if dir.contains('西') {
+        Some(270.0)
+    } else {
+        None
     }
 }

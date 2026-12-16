@@ -18,7 +18,13 @@ pub struct CurrentWeather {
     pub humidity: i32,
     pub wind_speed: f64,
     pub wind_direction: String,
+    /// Meteorological wind direction in degrees (0 = N, 90 = E, 180 = S, 270 = W).
+    pub wind_direction_deg: Option<f64>,
     pub beaufort: String,
+    /// Peak gust speed in m/s from nearest live observation station (when available).
+    pub wind_gust: Option<f64>,
+    /// Peak gust Beaufort label (e.g. "5級").
+    pub wind_gust_beaufort: Option<String>,
     pub rain_prob: i32,
     pub weather: String,
     pub weather_code: String,
@@ -116,40 +122,11 @@ pub struct WeatherBundle {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AppSettings {
+pub struct DetectedLocation {
     pub county: String,
     pub township: String,
-    pub theme: String,
-    pub always_on_top: bool,
-    pub autostart: bool,
-    pub close_to_tray: bool,
-    pub widget_scale: f64,
-    pub font_scale: f64,
-    pub glass_opacity: f64,
-    pub refresh_minutes: u32,
-    pub use_live_obs: bool,
-    pub show_extra_metrics: bool,
-    pub moenv_api_key: String,
-    pub cwa_api_key: String,
-}
-
-impl Default for AppSettings {
-    fn default() -> Self {
-        Self {
-            county: "新竹市".to_string(),
-            township: "東區".to_string(),
-            theme: "win11-acrylic".to_string(),
-            always_on_top: false,
-            autostart: false,
-            close_to_tray: true,
-            widget_scale: 1.0,
-            font_scale: 1.0,
-            glass_opacity: 0.78,
-            refresh_minutes: 15,
-            use_live_obs: true,
-            show_extra_metrics: true,
-            moenv_api_key: String::new(),
-            cwa_api_key: String::new(),
-        }
-    }
+    pub lat: f64,
+    pub lon: f64,
+    pub source: String,
+    pub note: String,
 }

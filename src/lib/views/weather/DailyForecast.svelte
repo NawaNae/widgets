@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { DailyPoint } from '../types';
-  import { getWeatherSvg } from '../weatherIcons';
+  import type { DailyPoint } from '../../models/weather';
+  import { getWeatherSvg } from '../../weatherIcons';
 
   interface Props {
     daily: DailyPoint[];

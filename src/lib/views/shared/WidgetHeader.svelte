@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { WeatherAlert } from '../types';
-  import { getAlertSvg } from '../weatherIcons';
+  import type { WeatherAlert } from '../../models/weather';
+  import { getAlertSvg } from '../../weatherIcons';
 
   interface Props {
     county: string;
@@ -38,12 +38,11 @@
 </script>
 
 <header class="header" data-tauri-drag-region>
-  <!-- Location Selector Trigger -->
   <button
     type="button"
     class="loc-btn"
     onclick={onOpenLocation}
-    title="切換臺灣縣市與鄉鎮市區"
+    title="切換臺灣縣市與鄉鎮市區（支援自動定位）"
   >
     <svg class="loc-pin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
       <path d="M8 14s4.5-4.1 4.5-7.6A4.5 4.5 0 1 0 3.5 6.4C3.5 9.9 8 14 8 14Z" />
@@ -60,7 +59,6 @@
   </button>
 
   <div class="header-right">
-    <!-- Matched Weather Alerts (icon badge + hover tooltip + click preview) -->
     {#if alerts.length > 0}
       <div class="alert-group">
         {#each alerts.slice(0, 3) as alert (alert.id)}
@@ -101,7 +99,6 @@
         {/each}
       </div>
     {:else if allActiveAlerts.length > 0}
-      <!-- Subtle indicator that national alerts exist, even though none affect this township -->
       <button
         type="button"
         class="icon-btn national-btn"
@@ -116,7 +113,6 @@
       </button>
     {/if}
 
-    <!-- Symbol-only Compact Window Controls -->
     <div class="controls">
       <button
         type="button"
@@ -160,7 +156,7 @@
         type="button"
         class="icon-btn"
         onclick={onOpenSettings}
-        title="開啟設定"
+        title="開啟天氣小工具設定"
         aria-label="設定"
       >
         <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
@@ -173,8 +169,8 @@
         type="button"
         class="icon-btn close-btn"
         onclick={onHide}
-        title="最小化至系統匣"
-        aria-label="關閉至系統匣"
+        title="隱藏至系統匣"
+        aria-label="隱藏至系統匣"
       >
         <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
           <line x1="5" y1="5" x2="13" y2="13" />
@@ -191,7 +187,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    padding: 10px 12px 6px;
+    padding: 9px 11px 5px;
     cursor: grab;
     position: relative;
     z-index: 20;
@@ -372,8 +368,6 @@
     padding: 10px 12px;
     border-radius: var(--radius-card);
     background: var(--surface-elevated);
-    backdrop-filter: blur(28px);
-    -webkit-backdrop-filter: blur(28px);
     border: 1px solid var(--border-outer);
     box-shadow: 0 14px 32px rgba(0, 0, 0, 0.52);
     z-index: 60;

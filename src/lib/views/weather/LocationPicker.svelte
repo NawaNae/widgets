@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { listCounties, listTownships } from '../api';
-  import type { TownshipInfo } from '../types';
+  import { autoDetectLocation, listCounties, listTownships } from '../../controllers/ipc';
+  import type { TownshipInfo } from '../../models/weather';
 
   interface Props {
     currentCounty: string;
@@ -16,6 +16,9 @@
   let townships = $state<TownshipInfo[]>([]);
   let loadingTowns = $state(false);
   let query = $state('');
+
+  let locating = $state(false);
+  let locateFeedback = $state<{ ok: boolean; text: string } | null>(null);
 
   $effect(() => {
     if (!selectedCounty) {
@@ -41,6 +44,27 @@
       });
   });
 
+  async function handleAutoLocate() {
+    locating = true;
+    locateFeedback = null;
+    try {
+      const detected = await autoDetectLocation();
+      selectedCounty = detected.county;
+      locateFeedback = {
+        ok: true,
+        text: `已定位：${detected.county} ${detected.township}（${detected.note}）`,
+      };
+      onSelect(detected.county, detected.township);
+    } catch (err) {
+      locateFeedback = {
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      locating = false;
+    }
+  }
+
   const filteredTowns = $derived(() => {
     const q = query.trim().replace(/台/g, '臺');
     if (!q) return townships;
@@ -62,12 +86,42 @@
       </button>
     </div>
 
-    <input
-      type="text"
-      class="search-input"
-      placeholder="篩選鄉鎮市區名稱（例如：東區、香山、竹北）..."
-      bind:value={query}
-    />
+    <div class="search-row">
+      <input
+        type="text"
+        class="search-input"
+        placeholder="篩選鄉鎮市區名稱（如：東區、竹北）..."
+        bind:value={query}
+      />
+      <button
+        type="button"
+        class="locate-btn"
+        onclick={handleAutoLocate}
+        disabled={locating}
+        title="嘗試依網路 IP 自動比對最近臺灣鄉鎮"
+      >
+        <svg
+          class:spin={locating}
+          viewBox="0 0 16 16"
+          width="13"
+          height="13"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+        >
+          <circle cx="8" cy="8" r="3.5" />
+          <path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2" />
+        </svg>
+        <span>{locating ? '定位中' : '自動定位'}</span>
+      </button>
+    </div>
+
+    {#if locateFeedback}
+      <div class="locate-msg" class:ok={locateFeedback.ok} class:err={!locateFeedback.ok}>
+        {locateFeedback.text}
+      </div>
+    {/if}
 
     <div class="picker-cols">
       <div class="col-counties thin-scroll">
@@ -125,7 +179,7 @@
     flex-direction: column;
     height: 100%;
     padding: 12px 14px;
-    gap: 10px;
+    gap: 8px;
   }
 
   .sheet-header {
@@ -134,9 +188,16 @@
     justify-content: space-between;
   }
 
+  .search-row {
+    display: flex;
+    gap: 6px;
+    align-items: stretch;
+  }
+
   .search-input {
-    width: 100%;
-    padding: 7px 10px;
+    flex: 1;
+    min-width: 0;
+    padding: 6px 9px;
     border-radius: var(--radius-pill);
     border: 1px solid var(--border-outer);
     background: var(--surface-card);
@@ -148,6 +209,49 @@
 
   .search-input:focus {
     border-color: var(--accent-primary);
+  }
+
+  .locate-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    padding: 0 9px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-outer);
+    background: var(--accent-soft);
+    color: var(--accent-primary);
+    font-family: inherit;
+    font-size: var(--fs-caption);
+    font-weight: 650;
+    cursor: pointer;
+    transition: filter 130ms ease, transform 100ms ease;
+  }
+
+  .locate-btn:hover:not(:disabled) {
+    filter: brightness(1.1);
+  }
+
+  .locate-btn:disabled {
+    opacity: 0.65;
+    cursor: wait;
+  }
+
+  .locate-msg {
+    font-size: var(--fs-micro);
+    padding: 5px 8px;
+    border-radius: var(--radius-pill);
+    line-height: 1.35;
+  }
+
+  .locate-msg.ok {
+    background: rgba(52, 211, 153, 0.14);
+    color: var(--status-good);
+  }
+
+  .locate-msg.err {
+    background: var(--alert-red-bg);
+    color: var(--alert-red-fg);
   }
 
   .picker-cols {
@@ -229,5 +333,15 @@
   .loading-txt {
     padding: 16px 8px;
     text-align: center;
+  }
+
+  .spin {
+    animation: spin 0.85s linear infinite;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
 </style>

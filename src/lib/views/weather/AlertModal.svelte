@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { WeatherAlert } from '../types';
-  import { getAlertSvg } from '../weatherIcons';
+  import type { WeatherAlert } from '../../models/weather';
+  import { getAlertSvg } from '../../weatherIcons';
 
   interface Props {
     selectedAlert: WeatherAlert | null;
@@ -57,7 +57,6 @@
       </button>
     </div>
 
-    <!-- Local vs National Filter -->
     <div class="seg-row">
       <button
         type="button"
