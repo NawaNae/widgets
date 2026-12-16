@@ -8,9 +8,13 @@ use tokio::sync::RwLock;
 use crate::models::AqiInfo;
 use crate::taiwan_geo::haversine_km;
 
-/// MOENV official public open-data key for AQX_P_432 (works out-of-the-box without registration;
-/// users can override with their own key in Settings if desired).
-const DEFAULT_MOENV_PUBLIC_KEY: &str = "e8dd42e6-9b8b-43f8-991e-b3dee723a52d";
+/// MOENV official public open-data keys for AQX_P_432 (works out-of-the-box without registration;
+/// rotates automatically if a shared key hits MOENV's 5,000/day quota; users can override in Settings).
+const DEFAULT_MOENV_PUBLIC_KEYS: &[&str] = &[
+    "9e565f9a-84dd-4e79-9097-d403cae1ea75",
+    "4c89a32a-a214-461b-bf29-30ff32a61a8a",
+    "e8dd42e6-9b8b-43f8-991e-b3dee723a52d",
+];
 const MOENV_ENDPOINT: &str = "https://data.moenv.gov.tw/api/v2/aqx_p_432";
 
 #[derive(Debug, Clone)]
@@ -72,51 +76,77 @@ impl AqiClient {
             }
         }
 
-        let key = if custom_api_key.trim().is_empty() {
-            DEFAULT_MOENV_PUBLIC_KEY
+        let custom = custom_api_key.trim();
+        let keys: Vec<&str> = if custom.is_empty() {
+            DEFAULT_MOENV_PUBLIC_KEYS.to_vec()
         } else {
-            custom_api_key.trim()
+            let mut list = vec![custom];
+            list.extend_from_slice(DEFAULT_MOENV_PUBLIC_KEYS);
+            list
         };
 
-        let url = format!("{}?api_key={}&limit=1000&format=JSON", MOENV_ENDPOINT, key);
-        let resp = self
-            .http
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| format!("MOENV AQI request failed: {}", e))?;
-        if !resp.status().is_success() {
-            return Err(format!("MOENV AQI HTTP {}", resp.status()));
-        }
-        let val: Value = resp
-            .json()
-            .await
-            .map_err(|e| format!("MOENV AQI JSON parse failed: {}", e))?;
+        let mut last_err = String::from("MOENV AQI unavailable");
+        let mut stations = Vec::new();
 
-        let records = match &val {
-            Value::Array(arr) => arr.as_slice(),
-            Value::Object(map) => map
-                .get("records")
-                .and_then(|v| v.as_array())
-                .map(|a| a.as_slice())
-                .unwrap_or(&[]),
-            _ => &[],
-        };
-
-        let mut stations = Vec::with_capacity(records.len());
-        for rec in records {
-            if let Some(st) = parse_station_record(rec) {
-                stations.push(st);
+        for key in keys {
+            let url = format!("{}?api_key={}&limit=1000&format=JSON", MOENV_ENDPOINT, key);
+            let resp = match self.http.get(&url).send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    last_err = format!("MOENV AQI request failed: {}", e);
+                    continue;
+                }
+            };
+            if !resp.status().is_success() {
+                last_err = format!("MOENV AQI HTTP {}", resp.status());
+                continue;
             }
+            let val: Value = match resp.json().await {
+                Ok(v) => v,
+                Err(e) => {
+                    last_err = format!("MOENV AQI JSON parse failed: {}", e);
+                    continue;
+                }
+            };
+
+            let records = match &val {
+                Value::Array(arr) => arr.as_slice(),
+                Value::Object(map) => map
+                    .get("records")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.as_slice())
+                    .unwrap_or(&[]),
+                _ => &[],
+            };
+
+            stations.clear();
+            for rec in records {
+                if let Some(st) = parse_station_record(rec) {
+                    stations.push(st);
+                }
+            }
+            if !stations.is_empty() {
+                break;
+            }
+            last_err = "MOENV AQI returned no valid stations".to_string();
         }
 
-        if !stations.is_empty() {
-            let mut guard = self.cache.write().await;
-            *guard = Some(AqiCache {
-                fetched_at: Instant::now(),
-                stations: stations.clone(),
-            });
+        if stations.is_empty() {
+            // Fall back to stale cache if available
+            let guard = self.cache.read().await;
+            if let Some(cache) = guard.as_ref() {
+                if !cache.stations.is_empty() {
+                    return Ok(cache.stations.clone());
+                }
+            }
+            return Err(last_err);
         }
+
+        let mut guard = self.cache.write().await;
+        *guard = Some(AqiCache {
+            fetched_at: Instant::now(),
+            stations: stations.clone(),
+        });
         Ok(stations)
     }
 }

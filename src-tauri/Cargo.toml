@@ -9,6 +9,10 @@ edition = "2021"
 name = "taiwan_weather_widget_lib"
 crate-type = ["rlib"]
 
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
