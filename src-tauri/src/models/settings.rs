@@ -3,8 +3,10 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::models::calendar::{CalendarReminder, CalendarSubscription};
+use crate::models::market::MarketWidgetConfig;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+pub const USER_SETTINGS_FORMAT_ID: &str = "taiwan-widget-suite-user-settings";
 
 /// Native window corner preference synced with CSS `--radius-shell` to prevent OS backdrop bleed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -27,6 +29,17 @@ pub enum BackdropMode {
     PureGlass,
     /// Completely transparent background with ambient luminous glow around foreground content.
     TransparentGlow,
+}
+
+/// Scope of hover-fade transparency when the mouse enters any widget window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum HoverFadeScope {
+    /// Only fade the widget window currently under the cursor.
+    #[default]
+    Single,
+    /// Simultaneously fade ALL visible widgets (and suppress their OS blur) when hovering any widget.
+    All,
 }
 
 /// Visual mode for the Desktop Clock widget.
@@ -52,6 +65,9 @@ pub struct UpdateSettings {
     pub check_interval_hours: u32,
     pub auto_update: bool,
     pub include_prerelease: bool,
+    /// Allow syncing non-destructive pushed defaults & extra palette/ticker catalogs from GitHub.
+    /// Never overwrites user-customized fields or protected personal settings.
+    pub sync_pushed_defaults: bool,
     pub github_repo: String,
     pub last_checked_at: Option<String>,
     pub skipped_version: Option<String>,
@@ -64,6 +80,7 @@ impl Default for UpdateSettings {
             check_interval_hours: 24,
             auto_update: false,
             include_prerelease: false,
+            sync_pushed_defaults: true,
             github_repo: "NawaNae/widgets".to_string(),
             last_checked_at: None,
             skipped_version: None,
@@ -91,8 +108,10 @@ pub struct GlobalSettings {
     pub font_scale: f64,
     /// Fade non-button surface when mouse enters and auto-pass clicks through faded areas.
     pub hover_fade_enabled: bool,
-    /// Opacity (0.04..=0.85) of the faded surface when mouse enters in hover-fade mode.
+    /// Opacity (0.0..=0.85) of the faded surface when mouse enters in hover-fade mode.
     pub hover_fade_opacity: f64,
+    /// Whether hover-fade applies only to the hovered widget (`single`) or all widgets (`all`).
+    pub hover_fade_scope: HoverFadeScope,
     pub always_on_top: bool,
     pub autostart: bool,
     pub close_to_tray: bool,
@@ -116,6 +135,7 @@ impl Default for GlobalSettings {
             font_scale: 1.0,
             hover_fade_enabled: false,
             hover_fade_opacity: 0.18,
+            hover_fade_scope: HoverFadeScope::Single,
             always_on_top: false,
             autostart: false,
             close_to_tray: true,
@@ -149,7 +169,7 @@ impl GlobalSettings {
                 widget_scale: self.widget_scale.clamp(0.75, 1.3),
                 font_scale: self.font_scale.clamp(0.8, 1.3),
                 hover_fade_enabled: self.hover_fade_enabled,
-                hover_fade_opacity: self.hover_fade_opacity.clamp(0.04, 0.85),
+                hover_fade_opacity: self.hover_fade_opacity.clamp(0.0, 0.85),
                 always_on_top: self.always_on_top,
                 hide_from_taskbar: self.hide_from_taskbar,
             };
@@ -194,7 +214,7 @@ impl GlobalSettings {
             hover_fade_opacity: overrides
                 .hover_fade_opacity
                 .unwrap_or(self.hover_fade_opacity)
-                .clamp(0.04, 0.85),
+                .clamp(0.0, 0.85),
             always_on_top: overrides.always_on_top.unwrap_or(self.always_on_top),
             hide_from_taskbar: self.hide_from_taskbar,
         }
@@ -307,6 +327,8 @@ pub struct CalendarWidgetConfig {
     pub week_start_sunday: bool,
     pub show_roc_year: bool,
     pub show_holiday_panel: bool,
+    /// Display traditional 24 solar terms (二十四節氣) on calendar cells and day details.
+    pub show_solar_terms: bool,
     pub reminders: Vec<CalendarReminder>,
     pub subscriptions: Vec<CalendarSubscription>,
     /// Quick external calendar link target when creating reminders: `"google"` | `"outlook"` | `"none"`
@@ -322,6 +344,7 @@ impl Default for CalendarWidgetConfig {
             week_start_sunday: true,
             show_roc_year: true,
             show_holiday_panel: true,
+            show_solar_terms: false,
             reminders: vec![],
             subscriptions: vec![],
             quick_calendar_provider: "google".to_string(),
@@ -421,6 +444,8 @@ pub struct ClockWidgetConfig {
     pub date_format: String,
     pub show_seconds: bool,
     pub show_date: bool,
+    /// Display today's traditional 24 solar term (二十四節氣) on digital and analog clocks.
+    pub show_solar_term: bool,
     pub smooth_sweep: bool,
     pub dial_numerals: String,
     /// Hide the rectangular outer card behind circular analog clocks (keeps circular frosted glass).
@@ -462,6 +487,7 @@ impl Default for ClockWidgetConfig {
             date_format: "yyyy/MM/dd dddd".to_string(),
             show_seconds: true,
             show_date: true,
+            show_solar_term: false,
             smooth_sweep: true,
             dial_numerals: "arabic".to_string(),
             hide_analog_frame: true,
@@ -515,6 +541,7 @@ pub struct SuiteConfig {
     pub weather: WeatherWidgetConfig,
     pub calendar: CalendarWidgetConfig,
     pub clock: ClockWidgetConfig,
+    pub market: MarketWidgetConfig,
     /// List of widget IDs to automatically restore on app launch.
     pub open_widgets: Vec<String>,
     /// Reserved per-widget override store for future tools.
@@ -529,6 +556,7 @@ impl Default for SuiteConfig {
             weather: WeatherWidgetConfig::default(),
             calendar: CalendarWidgetConfig::default(),
             clock: ClockWidgetConfig::default(),
+            market: MarketWidgetConfig::default(),
             open_widgets: vec!["weather".to_string()],
             widget_overrides: HashMap::new(),
         }
@@ -544,6 +572,135 @@ pub struct WindowEffectState {
     /// or `None` when WebView CSS controls arbitrary rounding (pure-glass, transparent-glow, or solid themes).
     pub native_corner_radius_px: Option<u32>,
     pub supports_native_round: bool,
+}
+
+/// On-disk sparse user settings file (`user-settings.json`, Schema v5).
+/// Stores ONLY user-customized / explicitly-locked fields so app updates and pushed defaults
+/// never overwrite personal preferences while still delivering new defaults for untouched keys.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UserSettingsDocument {
+    pub format: String,
+    pub schema_version: u32,
+    pub last_app_version: String,
+    pub updated_at: String,
+    /// Sparse JSON object of user overrides; also preserves unknown future keys across downgrades.
+    pub overrides: serde_json::Value,
+}
+
+impl Default for UserSettingsDocument {
+    fn default() -> Self {
+        Self {
+            format: USER_SETTINGS_FORMAT_ID.to_string(),
+            schema_version: CURRENT_SCHEMA_VERSION,
+            last_app_version: String::new(),
+            updated_at: String::new(),
+            overrides: serde_json::json!({}),
+        }
+    }
+}
+
+/// Additive color palette preset delivered by bundled or pushed defaults catalog.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CatalogPalettePreset {
+    pub id: String,
+    pub name: String,
+    pub glass_bg_color: Option<String>,
+    pub accent_primary: Option<String>,
+    pub accent_secondary: Option<String>,
+}
+
+impl Default for CatalogPalettePreset {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            glass_bg_color: None,
+            accent_primary: None,
+            accent_secondary: None,
+        }
+    }
+}
+
+/// Layer 2 non-destructive pushed defaults document (`pushed-defaults.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PushedDefaultsDoc {
+    pub defaults_version: String,
+    pub min_app_version: Option<String>,
+    pub synced_at: String,
+    /// `"bundled"` | `"github-remote"`
+    pub source: String,
+    pub sha256: Option<String>,
+    /// Suggested default overrides (strictly filtered through NEVER_OVERRIDE_PATHS before merge).
+    pub defaults: serde_json::Value,
+    /// Additive palette presets appended to the appearance picker without changing user's active style.
+    pub extra_palettes: Vec<CatalogPalettePreset>,
+}
+
+impl Default for PushedDefaultsDoc {
+    fn default() -> Self {
+        Self {
+            defaults_version: "bundled-v5".to_string(),
+            min_app_version: None,
+            synced_at: String::new(),
+            source: "bundled".to_string(),
+            sha256: None,
+            defaults: serde_json::json!({}),
+            extra_palettes: vec![],
+        }
+    }
+}
+
+/// Metadata for an automatic or pre-upgrade backup snapshot under `config/backups/`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConfigBackupInfo {
+    pub filename: String,
+    pub created_at: String,
+    pub reason: String,
+    pub size_bytes: u64,
+}
+
+impl Default for ConfigBackupInfo {
+    fn default() -> Self {
+        Self {
+            filename: String::new(),
+            created_at: String::new(),
+            reason: String::new(),
+            size_bytes: 0,
+        }
+    }
+}
+
+/// Mode for importing a user settings backup JSON file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ImportSettingsMode {
+    /// Replace all user settings overrides (after creating an automatic safety backup).
+    #[default]
+    All,
+    /// Import only appearance/theme/color overrides while preserving weather location, reminders, alarms, and API keys.
+    AppearanceOnly,
+}
+
+/// Diagnostic summary returned to the Settings Center for backup, defaults push, and reset controls.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConfigStorageStatus {
+    pub config_dir: String,
+    pub user_settings_path: String,
+    pub schema_version: u32,
+    pub app_version: String,
+    pub custom_field_count: usize,
+    pub customized_sections: Vec<String>,
+    pub backups: Vec<ConfigBackupInfo>,
+    pub defaults_push_version: String,
+    pub defaults_push_source: String,
+    pub defaults_push_synced_at: Option<String>,
+    pub extra_palettes: Vec<CatalogPalettePreset>,
+    pub last_migration_note: Option<String>,
 }
 
 #[cfg(test)]
@@ -622,5 +779,8 @@ mod tests {
         );
         assert!(cfg.clock.hide_analog_frame);
         assert!(!cfg.clock.use_custom_electronic_color);
+        assert!(!cfg.clock.show_solar_term);
+        assert!(!cfg.calendar.show_solar_terms);
+        assert_eq!(cfg.global.hover_fade_scope, HoverFadeScope::Single);
     }
 }

@@ -94,11 +94,18 @@ impl IcsClient {
             };
 
             if !resp.status().is_success() {
-                errors.push(format!(
-                    "「{}」伺服器回應錯誤 (HTTP {})",
-                    sub.name,
-                    resp.status().as_u16()
-                ));
+                let code = resp.status().as_u16();
+                if code == 404
+                    && normalized.contains("calendar.google.com/calendar/ical/")
+                    && normalized.contains("/public/")
+                {
+                    errors.push(format!(
+                        "「{}」HTTP 404：這是 Google「公開」iCal 網址，若不想公開日曆，請改複製整合日曆中的「iCal 格式的私密網址」（網址含 private-）",
+                        sub.name
+                    ));
+                } else {
+                    errors.push(format!("「{}」伺服器回應錯誤 (HTTP {})", sub.name, code));
+                }
                 continue;
             }
 

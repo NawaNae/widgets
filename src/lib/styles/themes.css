@@ -68,6 +68,13 @@ body {
   --status-unhealthy: #f87171;
   --status-purple: #c084fc;
 
+  --market-red: #f87171;
+  --market-red-soft: rgba(248, 113, 113, 0.17);
+  --market-red-border: rgba(248, 113, 113, 0.36);
+  --market-green: #34d399;
+  --market-green-soft: rgba(52, 211, 153, 0.16);
+  --market-green-border: rgba(52, 211, 153, 0.36);
+
   --calendar-holiday: var(--accent-secondary);
   --calendar-holiday-soft: color-mix(in srgb, var(--accent-secondary) 16%, transparent);
   --calendar-holiday-border: color-mix(in srgb, var(--accent-secondary) 34%, transparent);
@@ -247,6 +254,13 @@ body {
   --status-sensitive: #c2410c;
   --status-unhealthy: #dc2626;
 
+  --market-red: #dc2626;
+  --market-red-soft: rgba(220, 38, 38, 0.12);
+  --market-red-border: rgba(220, 38, 38, 0.32);
+  --market-green: #059669;
+  --market-green-soft: rgba(5, 150, 105, 0.12);
+  --market-green-border: rgba(5, 150, 105, 0.32);
+
   --calendar-makeup: #b45309;
   --calendar-makeup-soft: rgba(180, 83, 9, 0.12);
 
@@ -383,28 +397,47 @@ body {
  * `[data-hover-keep]` buttons and the dedicated drag button crisp at opacity 1.
  * ============================================================================ */
 .widget-shell {
-  transition: background 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+  transition: background 180ms ease, border-color 180ms ease, box-shadow 180ms ease, opacity 180ms ease;
 }
 
 .hover-fade-layer {
   transition: opacity 180ms ease;
 }
 
-.widget-shell.hover-faded:not(.circular-frameless) {
+/* Directly hovered window: fade shell & non-button surface while keeping [data-hover-keep] crisp */
+.widget-shell.hover-faded:not(.hover-faded-peer):not(.circular-frameless) {
   background: rgba(var(--glass-bg-rgb), calc(var(--glass-opacity) * var(--hover-fade-opacity))) !important;
   border-color: color-mix(in srgb, var(--border-outer) calc(var(--hover-fade-opacity) * 100%), transparent) !important;
   box-shadow: none !important;
+  backdrop-filter: none !important;
 }
 
-.widget-shell.hover-faded .sheen-layer,
-.widget-shell.hover-faded .hover-fade-layer {
+.widget-shell.hover-faded:not(.hover-faded-peer) .sheen-layer,
+.widget-shell.hover-faded:not(.hover-faded-peer) .hover-fade-layer {
   opacity: var(--hover-fade-opacity);
 }
 
-.widget-shell.hover-faded [data-hover-keep] {
+.widget-shell.hover-faded:not(.hover-faded-peer) [data-hover-keep] {
   opacity: 1 !important;
   background-color: color-mix(in srgb, var(--surface-elevated) 88%, transparent);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+.widget-shell.hover-faded:not(.hover-faded-peer) .canvas-wrap[data-hover-keep] {
+  background-color: color-mix(in srgb, var(--surface-elevated) 58%, transparent);
+  border-radius: calc(var(--radius-card) - 2px);
+  box-shadow: none;
+}
+
+/* Peer windows faded via global "all" hover-fade scope: uniformly translucent with zero blur */
+.widget-shell.hover-faded.hover-faded-peer {
+  opacity: var(--hover-fade-opacity);
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+
+.widget-shell.hover-faded.hover-faded-peer * {
+  backdrop-filter: none !important;
 }
 
 /* Shared Semantic Utility Classes */

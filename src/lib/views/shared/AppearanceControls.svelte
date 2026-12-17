@@ -4,6 +4,7 @@
     THEMES,
     type BackdropMode,
     type CornerStyle,
+    type HoverFadeScope,
     type ThemeId,
   } from '../../models/settings';
 
@@ -26,10 +27,26 @@
   interface Props {
     values: AppearanceValues;
     onChange: (patch: Partial<AppearanceValues>) => void;
+    hoverFadeScope?: HoverFadeScope;
+    onChangeHoverFadeScope?: (scope: HoverFadeScope) => void;
+    extraPalettes?: ColorPalettePreset[];
     compact?: boolean;
   }
 
-  let { values, onChange, compact = false }: Props = $props();
+  let {
+    values,
+    onChange,
+    hoverFadeScope = 'single',
+    onChangeHoverFadeScope,
+    extraPalettes = [],
+    compact = false,
+  }: Props = $props();
+
+  const allPalettes = $derived.by(() => {
+    const seen = new Set(COLOR_PALETTE_PRESETS.map((p) => p.id));
+    const extras = extraPalettes.filter((p) => p.id && !seen.has(p.id));
+    return [...COLOR_PALETTE_PRESETS, ...extras];
+  });
 
   const GLOW_PRESETS = ['#60cdff', '#38f2b8', '#fbbf24', '#f472b6', '#c084fc', '#ffffff'];
   const PRIMARY_SWATCHES = ['#60cdff', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#2563eb'];
@@ -89,7 +106,7 @@
         <span class="row-sub">一鍵套用毛玻璃底色、主色與副色組合</span>
       </div>
       <div class="palette-grid">
-        {#each COLOR_PALETTE_PRESETS as preset (preset.id)}
+        {#each allPalettes as preset (preset.id)}
           {@const selected = isPaletteActive(preset)}
           <button
             type="button"
@@ -410,6 +427,37 @@
     </label>
 
     {#if values.hoverFadeEnabled}
+      {#if onChangeHoverFadeScope}
+        <div class="seg-setting-row">
+          <div class="row-copy">
+            <span class="row-title">透明作用範圍</span>
+            <span class="row-sub">
+              {hoverFadeScope === 'all'
+                ? '移入任一小工具時，全部小工具同步變透明並關閉模糊'
+                : '僅讓目前滑鼠移入的單一小工具變透明並關閉模糊'}
+            </span>
+          </div>
+          <div class="seg-pills">
+            <button
+              type="button"
+              class="seg-pill"
+              class:active={hoverFadeScope === 'single'}
+              onclick={() => onChangeHoverFadeScope('single')}
+            >
+              單一視窗
+            </button>
+            <button
+              type="button"
+              class="seg-pill"
+              class:active={hoverFadeScope === 'all'}
+              onclick={() => onChangeHoverFadeScope('all')}
+            >
+              全部視窗
+            </button>
+          </div>
+        </div>
+      {/if}
+
       <div class="slider-row">
         <div class="slider-top">
           <span class="row-title">滑鼠移入時透明度</span>
@@ -417,7 +465,7 @@
         </div>
         <input
           type="range"
-          min="0.05"
+          min="0"
           max="0.85"
           step="0.05"
           value={values.hoverFadeOpacity}
@@ -430,6 +478,7 @@
 
 <style>
   .appearance-wrap {
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -503,6 +552,7 @@
   }
 
   .settings-group {
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;

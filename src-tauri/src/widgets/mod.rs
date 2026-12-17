@@ -43,6 +43,16 @@ pub fn builtin_widgets() -> Vec<WidgetDescriptor> {
             default_height: 300.0,
             implemented: true,
         },
+        WidgetDescriptor {
+            id: "market".to_string(),
+            window_label: "widget-market".to_string(),
+            title: "台美股看盤".to_string(),
+            description: "台股大盤、美股指數與多支自選個股總覽，支援分時曲線、K線、均線、量、KD、MACD 與獨立盯盤視窗"
+                .to_string(),
+            default_width: 380.0,
+            default_height: 452.0,
+            implemented: true,
+        },
     ]
 }
 

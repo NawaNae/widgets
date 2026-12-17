@@ -3,6 +3,7 @@ import type {
   CalendarSubscription,
   QuickCalendarProvider,
 } from './calendar';
+import { DEFAULT_MARKET_CONFIG, type MarketWidgetConfig } from './market';
 
 export type ThemeId =
   | 'win11-acrylic'
@@ -13,6 +14,7 @@ export type ThemeId =
 
 export type CornerStyle = 'rounded' | 'square';
 export type BackdropMode = 'acrylic' | 'pure-glass' | 'transparent-glow';
+export type HoverFadeScope = 'single' | 'all';
 export type ClockStyle =
   | 'analog-realistic'
   | 'analog-glass'
@@ -27,9 +29,43 @@ export interface UpdateSettings {
   checkIntervalHours: number;
   autoUpdate: boolean;
   includePrerelease: boolean;
+  syncPushedDefaults: boolean;
   githubRepo: string;
   lastCheckedAt?: string | null;
   skippedVersion?: string | null;
+}
+
+export interface CatalogPalettePreset {
+  id: string;
+  name: string;
+  glassBgColor: string | null;
+  accentPrimary: string | null;
+  accentSecondary: string | null;
+}
+
+export interface ConfigBackupInfo {
+  filename: string;
+  createdAt: string;
+  reason: string;
+  sizeBytes: number;
+}
+
+export type ImportSettingsMode = 'all' | 'appearance-only';
+export type ResetSettingsSection = 'appearance' | 'weather' | 'calendar' | 'clock' | 'market' | 'all';
+
+export interface ConfigStorageStatus {
+  configDir: string;
+  userSettingsPath: string;
+  schemaVersion: number;
+  appVersion: string;
+  customFieldCount: number;
+  customizedSections: string[];
+  backups: ConfigBackupInfo[];
+  defaultsPushVersion: string;
+  defaultsPushSource: string;
+  defaultsPushSyncedAt: string | null;
+  extraPalettes: CatalogPalettePreset[];
+  lastMigrationNote: string | null;
 }
 
 export interface GlobalSettings {
@@ -46,6 +82,7 @@ export interface GlobalSettings {
   fontScale: number;
   hoverFadeEnabled: boolean;
   hoverFadeOpacity: number;
+  hoverFadeScope: HoverFadeScope;
   alwaysOnTop: boolean;
   autostart: boolean;
   closeToTray: boolean;
@@ -123,6 +160,7 @@ export interface CalendarWidgetConfig {
   weekStartSunday: boolean;
   showRocYear: boolean;
   showHolidayPanel: boolean;
+  showSolarTerms: boolean;
   reminders: CalendarReminder[];
   subscriptions: CalendarSubscription[];
   quickCalendarProvider: QuickCalendarProvider;
@@ -165,6 +203,7 @@ export interface ClockWidgetConfig {
   dateFormat: string;
   showSeconds: boolean;
   showDate: boolean;
+  showSolarTerm: boolean;
   smoothSweep: boolean;
   dialNumerals: 'arabic' | 'roman' | 'minimal';
   hideAnalogFrame: boolean;
@@ -199,6 +238,7 @@ export interface SuiteConfig {
   weather: WeatherWidgetConfig;
   calendar: CalendarWidgetConfig;
   clock: ClockWidgetConfig;
+  market: MarketWidgetConfig;
   openWidgets: string[];
   widgetOverrides: Record<string, AppearanceOverrides>;
 }
@@ -230,6 +270,7 @@ export const DEFAULT_UPDATE_SETTINGS: UpdateSettings = {
   checkIntervalHours: 24,
   autoUpdate: false,
   includePrerelease: false,
+  syncPushedDefaults: true,
   githubRepo: 'NawaNae/widgets',
   lastCheckedAt: null,
   skippedVersion: null,
@@ -249,6 +290,7 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   fontScale: 1.0,
   hoverFadeEnabled: false,
   hoverFadeOpacity: 0.18,
+  hoverFadeScope: 'single',
   alwaysOnTop: false,
   autostart: false,
   closeToTray: true,
@@ -278,6 +320,7 @@ export const DEFAULT_CALENDAR_CONFIG: CalendarWidgetConfig = {
   weekStartSunday: true,
   showRocYear: true,
   showHolidayPanel: true,
+  showSolarTerms: false,
   reminders: [],
   subscriptions: [],
   quickCalendarProvider: 'google',
@@ -294,6 +337,7 @@ export const DEFAULT_CLOCK_CONFIG: ClockWidgetConfig = {
   dateFormat: 'yyyy/MM/dd dddd',
   showSeconds: true,
   showDate: true,
+  showSolarTerm: false,
   smoothSweep: true,
   dialNumerals: 'arabic',
   hideAnalogFrame: true,
@@ -326,7 +370,7 @@ export const DEFAULT_CLOCK_CONFIG: ClockWidgetConfig = {
 };
 
 export const DEFAULT_SUITE_CONFIG: SuiteConfig = {
-  schemaVersion: 4,
+  schemaVersion: 5,
   global: { ...DEFAULT_GLOBAL_SETTINGS, update: { ...DEFAULT_UPDATE_SETTINGS } },
   weather: { ...DEFAULT_WEATHER_CONFIG, overrides: { ...DEFAULT_OVERRIDES } },
   calendar: {
@@ -340,6 +384,14 @@ export const DEFAULT_SUITE_CONFIG: SuiteConfig = {
     alarms: [],
     timers: DEFAULT_CLOCK_CONFIG.timers.map((t) => ({ ...t })),
     stopwatches: DEFAULT_CLOCK_CONFIG.stopwatches.map((s) => ({ ...s })),
+    overrides: { ...DEFAULT_OVERRIDES },
+  },
+  market: {
+    ...DEFAULT_MARKET_CONFIG,
+    indices: DEFAULT_MARKET_CONFIG.indices.map((i) => ({ ...i })),
+    watchlist: DEFAULT_MARKET_CONFIG.watchlist.map((w) => ({ ...w })),
+    visibleMas: [...DEFAULT_MARKET_CONFIG.visibleMas],
+    pinnedTickers: [],
     overrides: { ...DEFAULT_OVERRIDES },
   },
   openWidgets: ['weather'],

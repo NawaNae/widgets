@@ -4,26 +4,37 @@
     applyWindowAppearance,
     checkForUpdates,
     closeCurrentWindow,
+    createCoalescedSaver,
     downloadAndInstallUpdate,
+    exportUserSettings,
     getAppVersion,
     getCachedUpdate,
+    getConfigStorageStatus,
     getSuiteConfig,
     getVisibleWidgets,
     handleDragRegionMouseDown,
+    importUserSettings,
     isTauriRuntime,
     listWidgets,
     listenSuiteEvents,
+    openConfigFolder,
     openExternalUrl,
+    resetSettingsSection,
+    restoreConfigBackup,
     saveGlobalSettings,
     setClockClickThrough,
     setWidgetVisible,
+    syncPushedDefaultsNow,
   } from '../../controllers/ipc';
   import { buildAppearanceRootStyle } from '../../models/appearance';
   import {
     DEFAULT_SUITE_CONFIG,
     DEFAULT_UPDATE_SETTINGS,
     resolveAppearance,
+    type ConfigStorageStatus,
     type GlobalSettings,
+    type ImportSettingsMode,
+    type ResetSettingsSection,
     type SuiteConfig,
     type UpdateSettings,
     type WidgetDescriptor,
@@ -51,7 +62,7 @@
     supportsNativeRound: true,
   });
 
-  // Updater states
+  // Updater & Layered Storage states
   let appVersion = $state<string>('0.0.0');
   let updateResult = $state<UpdateCheckResult | null>(null);
   let checkingUpdate = $state<boolean>(false);
@@ -59,6 +70,15 @@
   let updateApplyMsg = $state<string | null>(null);
   let updateError = $state<string | null>(null);
   let repoInput = $state<string>(DEFAULT_UPDATE_SETTINGS.githubRepo);
+
+  let storageStatus = $state<ConfigStorageStatus | null>(null);
+  let syncingDefaults = $state<boolean>(false);
+  let exportIncludeApiKeys = $state<boolean>(false);
+  let importMode = $state<ImportSettingsMode>('all');
+  let importFileInput = $state<HTMLInputElement | null>(null);
+  let storageMsg = $state<string | null>(null);
+  let storageErr = $state<string | null>(null);
+  let pendingResetSection = $state<ResetSettingsSection | null>(null);
 
   const inBrowserPreview = !isTauriRuntime();
 
@@ -74,14 +94,22 @@
     ...(config.global.update ?? {}),
   });
 
+  const globalSaver = createCoalescedSaver(
+    saveGlobalSettings,
+    (st) => {
+      effectState = st;
+    },
+    110,
+  );
+
   async function refreshVisible() {
     visibleIds = await getVisibleWidgets();
   }
 
-  async function updateGlobal(patch: Partial<GlobalSettings>) {
+  function updateGlobal(patch: Partial<GlobalSettings>, immediate = false) {
     const nextGlobal: GlobalSettings = { ...config.global, ...patch };
     config = { ...config, global: nextGlobal };
-    effectState = await saveGlobalSettings(nextGlobal);
+    globalSaver.schedule(nextGlobal, immediate);
   }
 
   async function updateUpdatePolicy(patch: Partial<UpdateSettings>) {
@@ -151,10 +179,138 @@
     }
   }
 
+  async function refreshStorageStatus() {
+    try {
+      storageStatus = await getConfigStorageStatus();
+    } catch {
+      // Ignore storage diagnostics errors in preview
+    }
+  }
+
+  async function handleSyncPushedDefaults() {
+    if (syncingDefaults) return;
+    syncingDefaults = true;
+    storageErr = null;
+    storageMsg = null;
+    try {
+      await commitRepoInput();
+      storageStatus = await syncPushedDefaultsNow();
+      config = await getSuiteConfig();
+      storageMsg = `已檢查並同步非破壞性預設推送（版本：${storageStatus.defaultsPushVersion}），個人設定未受影響。`;
+    } catch (err) {
+      storageErr = err instanceof Error ? err.message : String(err);
+    } finally {
+      syncingDefaults = false;
+    }
+  }
+
+  async function handleExportSettings() {
+    storageErr = null;
+    storageMsg = null;
+    try {
+      const json = await exportUserSettings(exportIncludeApiKeys);
+      const stamp = new Date().toISOString().slice(0, 10);
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `taiwan-widget-settings-${stamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      storageMsg = exportIncludeApiKeys
+        ? '已匯出完整使用者設定檔（含 API 金鑰，請妥善保管）。'
+        : '已匯出使用者設定檔（已自動排除敏感 API 金鑰）。';
+    } catch (err) {
+      storageErr = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async function handleImportFileSelected(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    storageErr = null;
+    storageMsg = null;
+    try {
+      const raw = await file.text();
+      config = await importUserSettings(raw, importMode);
+      await refreshStorageStatus();
+      storageMsg =
+        importMode === 'appearance-only'
+          ? '已套用匯入檔的外觀配色（原氣象區、提醒、鬧鐘與金鑰已完整保留，並自動建立安全備份）。'
+          : '已匯入設定檔並自動建立匯入前安全備份。';
+    } catch (err) {
+      storageErr = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async function handleResetSection(section: ResetSettingsSection) {
+    if (pendingResetSection !== section) {
+      pendingResetSection = section;
+      return;
+    }
+    pendingResetSection = null;
+    storageErr = null;
+    storageMsg = null;
+    try {
+      config = await resetSettingsSection(section);
+      await refreshStorageStatus();
+      const labelMap: Record<ResetSettingsSection, string> = {
+        appearance: '外觀配色',
+        weather: '天氣小工具',
+        calendar: '行事曆',
+        clock: '桌面時鐘',
+        market: '台美股看盤',
+        all: '全部設定',
+      };
+      storageMsg = `已將「${labelMap[section]}」還原為版本預設值（已自動留存安全備份）。`;
+    } catch (err) {
+      storageErr = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async function handleRestoreBackup(filename: string) {
+    storageErr = null;
+    storageMsg = null;
+    try {
+      config = await restoreConfigBackup(filename);
+      await refreshStorageStatus();
+      storageMsg = `已從備份快照 ${filename} 還原設定。`;
+    } catch (err) {
+      storageErr = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async function handleOpenConfigFolder() {
+    storageErr = null;
+    try {
+      await openConfigFolder();
+    } catch (err) {
+      storageErr = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  function sectionBadgeLabel(sec: string): string {
+    const map: Record<string, string> = {
+      global: '共用外觀',
+      weather: '氣象區與天氣',
+      calendar: '行事曆',
+      clock: '桌面時鐘',
+      market: '台美股看盤',
+      openWidgets: '開啟視窗',
+      widgetOverrides: '獨立覆寫',
+    };
+    return map[sec] ?? sec;
+  }
+
   function hasOverride(id: string): boolean {
     if (id === 'weather') return config.weather.overrides.enabled;
     if (id === 'calendar') return config.calendar.overrides.enabled;
     if (id === 'clock') return config.clock.overrides.enabled;
+    if (id === 'market') return config.market.overrides.enabled;
     return false;
   }
 
@@ -187,16 +343,29 @@
       await refreshVisible();
       appVersion = await getAppVersion();
       updateResult = await getCachedUpdate();
+      await refreshStorageStatus();
       effectState = await applyWindowAppearance('settings-center');
 
       cleanup = await listenSuiteEvents({
         onConfigUpdated: (updated) => {
+          // While dragging a color picker or slider locally, ignore stale echoed global snapshots
+          // so `<input type="color" value>` never fights the user's cursor.
+          const prevG = config.global;
+          if (globalSaver.isBusy()) {
+            config = { ...updated, global: config.global };
+            return;
+          }
+          const needsCornerRefresh =
+            updated.global.theme !== prevG.theme ||
+            updated.global.backdropMode !== prevG.backdropMode ||
+            updated.global.cornerStyle !== prevG.cornerStyle;
           config = updated;
           repoInput = updated.global.update?.githubRepo || DEFAULT_UPDATE_SETTINGS.githubRepo;
-          void refreshVisible();
-          void applyWindowAppearance('settings-center').then((st) => {
-            effectState = st;
-          });
+          if (needsCornerRefresh) {
+            void applyWindowAppearance('settings-center').then((st) => {
+              effectState = st;
+            });
+          }
         },
         onWidgetsVisibilityChanged: (ids) => {
           visibleIds = ids;
@@ -213,7 +382,10 @@
         },
       });
     })();
-    return () => cleanup?.();
+    return () => {
+      globalSaver.cancel();
+      cleanup?.();
+    };
   });
 </script>
 
@@ -278,7 +450,7 @@
           aria-selected={activeTab === 'updates'}
           onclick={() => (activeTab = 'updates')}
         >
-          <span>版本與更新</span>
+          <span>更新與備份</span>
           {#if updateResult?.hasUpdate}
             <span class="update-dot" aria-label="有可用更新"></span>
           {/if}
@@ -290,7 +462,10 @@
       {#if activeTab === 'appearance'}
         <AppearanceControls
           values={config.global}
+          hoverFadeScope={config.global.hoverFadeScope ?? 'single'}
+          extraPalettes={storageStatus?.extraPalettes ?? []}
           onChange={(patch) => void updateGlobal(patch)}
+          onChangeHoverFadeScope={(scope) => void updateGlobal({ hoverFadeScope: scope })}
         />
       {:else if activeTab === 'widgets'}
         <!-- Multi-Widget Direct Switches & Click-Through Recovery -->
@@ -602,10 +777,205 @@
             </span>
           </label>
 
+          <label class="switch-row">
+            <div class="row-copy">
+              <span class="row-title">接收非破壞性預設推送 (Defaults Push)</span>
+              <span class="row-sub">僅補充未自訂欄位與擴充配色目錄，絕不覆蓋您的氣象區、風格與個人資料</span>
+            </div>
+            <span class="ios-switch" class:on={updateSettings.syncPushedDefaults ?? true}>
+              <input
+                type="checkbox"
+                checked={updateSettings.syncPushedDefaults ?? true}
+                onchange={(e) =>
+                  void updateUpdatePolicy({ syncPushedDefaults: e.currentTarget.checked })}
+              />
+              <span class="thumb"></span>
+            </span>
+          </label>
+
           <div class="meta-footer-row">
             <span class="row-sub">上次檢查時間</span>
             <span class="row-sub t-num">
               {formatTimestamp(updateResult?.checkedAt ?? updateSettings.lastCheckedAt)}
+            </span>
+          </div>
+        </div>
+
+        <!-- Layered User Settings Storage, Defaults Push, Export/Import & Auto Backups -->
+        <div class="group-label">個人設定分層存檔與備份（更新不覆蓋）</div>
+
+        {#if storageStatus?.lastMigrationNote}
+          <div class="feedback-banner info" role="status">
+            <span class="feedback-title">存檔系統狀態</span>
+            <span class="feedback-text">{storageStatus.lastMigrationNote}</span>
+          </div>
+        {/if}
+
+        {#if storageErr}
+          <div class="feedback-banner error" role="alert">
+            <span class="feedback-title">設定檔操作錯誤</span>
+            <span class="feedback-text">{storageErr}</span>
+          </div>
+        {/if}
+
+        {#if storageMsg}
+          <div class="feedback-banner info" role="status">
+            <span class="feedback-title">操作完成</span>
+            <span class="feedback-text">{storageMsg}</span>
+          </div>
+        {/if}
+
+        <div class="settings-group card-surface">
+          <div class="storage-summary-row">
+            <div class="row-copy">
+              <div class="version-line">
+                <span class="row-title">個人設定檔 (user-settings.json)</span>
+                <span class="version-pill t-num">Schema v{storageStatus?.schemaVersion ?? 5}</span>
+              </div>
+              <span class="row-sub">
+                已鎖定 <strong class="t-num">{storageStatus?.customFieldCount ?? 0}</strong> 項自訂設定 · 視窗座標獨立保存於 window-state.json
+              </span>
+              {#if (storageStatus?.customizedSections?.length ?? 0) > 0}
+                <div class="meta-badges storage-badges">
+                  {#each storageStatus?.customizedSections ?? [] as sec (sec)}
+                    <span class="meta-badge neutral">{sectionBadgeLabel(sec)}</span>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+            <div class="storage-top-btns">
+              <button
+                type="button"
+                class="action-btn"
+                onclick={() => void handleOpenConfigFolder()}
+                title={storageStatus?.configDir || '開啟本機設定資料夾'}
+              >
+                開啟資料夾
+              </button>
+              <button
+                type="button"
+                class="action-btn"
+                disabled={syncingDefaults}
+                onclick={() => void handleSyncPushedDefaults()}
+                title="檢查 GitHub 非破壞性預設推送與額外配色群組"
+              >
+                {syncingDefaults ? '同步中...' : '同步預設推送'}
+              </button>
+            </div>
+          </div>
+
+          <div class="storage-io-row">
+            <div class="io-line">
+              <div class="row-copy">
+                <span class="row-title">匯出 / 匯入個人設定</span>
+                <span class="row-sub">換電腦、重灌或分享配色時可一鍵備份還原</span>
+              </div>
+              <div class="io-actions">
+                <button type="button" class="action-btn" onclick={() => void handleExportSettings()}>
+                  匯出 JSON
+                </button>
+                <button
+                  type="button"
+                  class="action-btn"
+                  onclick={() => importFileInput?.click()}
+                >
+                  匯入 JSON
+                </button>
+                <input
+                  bind:this={importFileInput}
+                  type="file"
+                  accept=".json,application/json"
+                  class="sr-file-input"
+                  onchange={handleImportFileSelected}
+                />
+              </div>
+            </div>
+
+            <div class="io-options">
+              <label class="mini-check">
+                <input type="checkbox" bind:checked={exportIncludeApiKeys} />
+                <span>匯出包含 API 金鑰</span>
+              </label>
+              <div class="mini-seg" role="group" aria-label="匯入模式">
+                <button
+                  type="button"
+                  class="mini-seg-btn"
+                  class:active={importMode === 'all'}
+                  onclick={() => (importMode = 'all')}
+                >
+                  完整匯入
+                </button>
+                <button
+                  type="button"
+                  class="mini-seg-btn"
+                  class:active={importMode === 'appearance-only'}
+                  onclick={() => (importMode = 'appearance-only')}
+                >
+                  僅套用外觀
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="storage-reset-row">
+            <div class="row-copy">
+              <span class="row-title">分區還原為版本預設</span>
+              <span class="row-sub">
+                {pendingResetSection
+                  ? '請再點一次相同按鈕確認還原（系統將自動先建立備份）'
+                  : '僅清除該區自訂覆寫，不影響其他小工具個人資料'}
+              </span>
+            </div>
+            <div class="reset-pills">
+              {#each [
+                { id: 'appearance', label: '外觀配色' },
+                { id: 'weather', label: '天氣' },
+                { id: 'calendar', label: '行事曆' },
+                { id: 'clock', label: '時鐘' },
+                { id: 'market', label: '台美股' },
+              ] as item (item.id)}
+                <button
+                  type="button"
+                  class="action-btn"
+                  class:warn={pendingResetSection === item.id}
+                  onclick={() => void handleResetSection(item.id as ResetSettingsSection)}
+                >
+                  {pendingResetSection === item.id ? `確認重設${item.label}` : item.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          {#if (storageStatus?.backups?.length ?? 0) > 0}
+            <div class="backup-list-wrap">
+              <span class="row-title">自動安全備份快照（最多保留 5 份）</span>
+              <div class="backup-list">
+                {#each storageStatus?.backups ?? [] as b (b.filename)}
+                  <div class="backup-item">
+                    <div class="row-copy">
+                      <span class="backup-reason">{b.reason}</span>
+                      <span class="row-sub t-num">{b.createdAt} · {formatBytes(b.sizeBytes)}</span>
+                    </div>
+                    <button
+                      type="button"
+                      class="action-btn"
+                      onclick={() => void handleRestoreBackup(b.filename)}
+                    >
+                      還原
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {/if}
+
+          <div class="meta-footer-row">
+            <span class="row-sub">預設推送層</span>
+            <span class="row-sub t-num">
+              {storageStatus?.defaultsPushVersion ?? 'bundled-v5'}
+              {#if storageStatus?.defaultsPushSyncedAt}
+                · {storageStatus.defaultsPushSyncedAt}
+              {/if}
             </span>
           </div>
         </div>
@@ -739,7 +1109,12 @@
     gap: 9px;
   }
 
+  .center-scroll > :global(*) {
+    flex-shrink: 0;
+  }
+
   .group-label {
+    flex-shrink: 0;
     font-size: var(--fs-micro);
     font-weight: 650;
     color: var(--text-muted);
@@ -748,6 +1123,7 @@
   }
 
   .settings-group {
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -1145,5 +1521,114 @@
   .close-btn:hover {
     background: var(--close-hover-bg, rgba(239, 68, 68, 0.2));
     color: var(--close-hover-fg, #fca5a5);
+  }
+
+  .storage-summary-row,
+  .storage-io-row,
+  .storage-reset-row,
+  .backup-list-wrap {
+    padding: 9px 11px;
+    border-bottom: 1px solid var(--border-inner);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .storage-badges {
+    margin-top: 3px;
+  }
+
+  .storage-top-btns,
+  .io-actions,
+  .reset-pills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .io-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .io-options {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 2px;
+  }
+
+  .mini-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--fs-micro);
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+
+  .mini-check input {
+    accent-color: var(--accent-primary);
+    margin: 0;
+  }
+
+  .mini-seg {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-pill);
+    border: 1px solid var(--border-inner);
+  }
+
+  .mini-seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-micro);
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: calc(var(--radius-pill) - 2px);
+    cursor: pointer;
+    transition: background 130ms ease, color 130ms ease;
+  }
+
+  .mini-seg-btn.active {
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
+  }
+
+  .sr-file-input {
+    display: none;
+  }
+
+  .backup-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .backup-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: calc(var(--radius-card) - 2px);
+    background: var(--surface-pill);
+    border: 1px solid var(--border-inner);
+  }
+
+  .backup-reason {
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    color: var(--text-primary);
   }
 </style>

@@ -1,11 +1,14 @@
 <script lang="ts">
   import { formatClockPattern, getAmPmLabel } from '../../models/clock';
+  import type { SolarTermInfo } from '../../models/solarTerms';
   import type { AmPmStyle } from '../../models/settings';
 
   interface Props {
     now: Date;
     showSeconds: boolean;
     showDate: boolean;
+    showSolarTerm?: boolean;
+    solarTerm?: SolarTermInfo | null;
     dateFormat: string;
     ledColor: string;
     glowStrength: number;
@@ -18,6 +21,8 @@
     now,
     showSeconds,
     showDate,
+    showSolarTerm = false,
+    solarTerm = null,
     dateFormat,
     ledColor,
     glowStrength,
@@ -129,8 +134,21 @@
     {/if}
   </div>
 
-  {#if showDate && dateText}
-    <div class="electronic-date t-num">{dateText}</div>
+  {#if (showDate && dateText) || (showSolarTerm && solarTerm)}
+    <div class="electronic-date-row">
+      {#if showDate && dateText}
+        <span class="electronic-date t-num">{dateText}</span>
+      {/if}
+      {#if showSolarTerm && solarTerm}
+        <span
+          class="electronic-solar"
+          class:exact={solarTerm.isExactDay}
+          title={solarTerm.tooltip}
+        >
+          {solarTerm.name}
+        </span>
+      {/if}
+    </div>
   {/if}
 </div>
 
@@ -243,6 +261,14 @@
     gap: 3px;
   }
 
+  .electronic-date-row {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    flex-wrap: nowrap;
+  }
+
   .electronic-date {
     font-family: var(--font-mono);
     font-size: calc(0.78rem * var(--font-scale));
@@ -253,5 +279,28 @@
     text-shadow:
       0 0 calc(8px * var(--led-glow)) color-mix(in srgb, var(--led-color) 65%, transparent),
       0 1px 4px rgba(0, 0, 0, 0.5);
+  }
+
+  .electronic-solar {
+    font-family: var(--font-body);
+    font-size: calc(0.68rem * var(--font-scale));
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    line-height: 1.1;
+    padding: 1.5px 6px;
+    border-radius: 999px;
+    color: var(--led-color);
+    border: 1px solid color-mix(in srgb, var(--led-color) 42%, transparent);
+    background: color-mix(in srgb, var(--led-color) 11%, transparent);
+    opacity: 0.9;
+    white-space: nowrap;
+    text-shadow: 0 0 calc(6px * var(--led-glow)) color-mix(in srgb, var(--led-color) 60%, transparent);
+  }
+
+  .electronic-solar.exact {
+    opacity: 1;
+    border-color: var(--led-color);
+    background: color-mix(in srgb, var(--led-color) 22%, transparent);
+    box-shadow: 0 0 calc(8px * var(--led-glow)) color-mix(in srgb, var(--led-color) 45%, transparent);
   }
 </style>

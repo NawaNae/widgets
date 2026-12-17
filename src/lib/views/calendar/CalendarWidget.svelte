@@ -6,6 +6,7 @@
   } from '../../controllers/hoverFade';
   import {
     applyWindowAppearance,
+    createCoalescedSaver,
     getCachedCalendarEvents,
     getSuiteConfig,
     getTaiwanCalendarYear,
@@ -37,6 +38,7 @@
     type SyncedCalendarEvent,
   } from '../../models/calendar';
   import { startRepeatingChime, stopRepeatingChime } from '../../models/chime';
+  import { getExactSolarTerm, getSolarTermForDate } from '../../models/solarTerms';
   import {
     DEFAULT_SUITE_CONFIG,
     resolveAppearance,
@@ -76,6 +78,7 @@
   let showSettings = $state(false);
   let isHovering = $state(false);
   let hoverFaded = $state(false);
+  let hoverFadeDirect = $state(false);
   let visibleWidgets = $state<string[]>(['calendar']);
 
   // Email / ICS synced events & local reminders
@@ -132,6 +135,7 @@
     hoverReporter?.sync(paused);
     if (!appearance.hoverFadeEnabled) {
       hoverFaded = false;
+      hoverFadeDirect = false;
     }
   });
 
@@ -202,6 +206,7 @@
     isHoliday: boolean;
     isMakeup: boolean;
     badge: string;
+    isSolarTag: boolean;
     fullDesc: string;
     weekdayChar: string;
     dotColors: string[];
@@ -231,7 +236,12 @@
       const isHoliday = info ? info.isHoliday : dow === 0 || dow === 6;
       const isMakeup = info ? info.isMakeupWorkday : false;
       const fullDesc = info?.description ?? '';
-      const badge = isMakeup ? '補班' : compactHolidayLabel(fullDesc);
+      const solarTerm = calConfig.showSolarTerms
+        ? getExactSolarTerm(d.getFullYear(), d.getMonth() + 1, d.getDate())
+        : null;
+      const holidayBadge = isMakeup ? '補班' : compactHolidayLabel(fullDesc);
+      const badge = holidayBadge || solarTerm || '';
+      const isSolarTag = !holidayBadge && Boolean(solarTerm);
 
       const dayRems = remMap.get(iso) ?? [];
       const dayEvs = evMap.get(iso) ?? [];
@@ -249,6 +259,7 @@
 
       const tipParts = [iso];
       if (fullDesc) tipParts.push(fullDesc);
+      if (solarTerm) tipParts.push(`節氣：${solarTerm}`);
       for (const r of dayRems.slice(0, 2)) {
         tipParts.push(`提醒: ${r.time ? `${r.time} ` : ''}${r.title}`);
       }
@@ -264,6 +275,7 @@
         isHoliday,
         isMakeup,
         badge,
+        isSolarTag,
         fullDesc,
         weekdayChar: info?.week || wkChars[dow],
         dotColors,
@@ -290,12 +302,14 @@
     const wk = ['日', '一', '二', '三', '四', '五', '六'][dt.getDay()];
     const isHoliday = info ? info.isHoliday : dt.getDay() === 0 || dt.getDay() === 6;
     const isMakeup = info ? info.isMakeupWorkday : false;
+    const solarTerm = calConfig.showSolarTerms ? getSolarTermForDate(dt) : null;
     return {
       iso: selectedIso,
       display: `${y}/${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')} (${info?.week || wk})`,
       description: info?.description || '',
       isHoliday,
       isMakeup,
+      solarTerm,
     };
   });
 
@@ -588,11 +602,30 @@
     void resizeWidgetWindow(BASE_WIDTH * scale, targetH * scale);
   }
 
+  const calendarSaver = createCoalescedSaver(
+    saveCalendarConfig,
+    (st) => {
+      effectState = st;
+    },
+    110,
+  );
+
   async function updateCalendarConfig(patch: Partial<CalendarWidgetConfig>) {
+    const prevApp = appearance;
     const next: CalendarWidgetConfig = { ...suiteConfig.calendar, ...patch };
     suiteConfig = { ...suiteConfig, calendar: next };
-    effectState = await saveCalendarConfig(next);
-    void syncWindowSize();
+    const nextApp = resolveAppearance(suiteConfig.global, next.overrides);
+    const needsResize =
+      patch.weekStartSunday !== undefined ||
+      patch.showHolidayPanel !== undefined ||
+      patch.reminders !== undefined ||
+      patch.subscriptions !== undefined ||
+      Math.abs(nextApp.widgetScale - prevApp.widgetScale) > 0.001 ||
+      Math.abs(nextApp.fontScale - prevApp.fontScale) > 0.001;
+    calendarSaver.schedule(next, patch.reminders !== undefined || patch.subscriptions !== undefined);
+    if (needsResize) {
+      void syncWindowSize();
+    }
   }
 
   async function handleTogglePin() {
@@ -676,16 +709,25 @@
 
       cleanupEvents = await listenSuiteEvents({
         onConfigUpdated: (updated) => {
-          const prevScale = appearance.widgetScale;
-          const prevFont = appearance.fontScale;
+          const prevApp = appearance;
+          if (calendarSaver.isBusy()) {
+            suiteConfig = { ...updated, calendar: suiteConfig.calendar };
+            return;
+          }
           suiteConfig = updated;
-          void applyWindowAppearance('calendar').then((st) => {
-            effectState = st;
-          });
           const nextApp = resolveAppearance(updated.global, updated.calendar.overrides);
           if (
-            Math.abs(nextApp.widgetScale - prevScale) > 0.001 ||
-            Math.abs(nextApp.fontScale - prevFont) > 0.001
+            nextApp.theme !== prevApp.theme ||
+            nextApp.backdropMode !== prevApp.backdropMode ||
+            nextApp.cornerStyle !== prevApp.cornerStyle
+          ) {
+            void applyWindowAppearance('calendar').then((st) => {
+              effectState = st;
+            });
+          }
+          if (
+            Math.abs(nextApp.widgetScale - prevApp.widgetScale) > 0.001 ||
+            Math.abs(nextApp.fontScale - prevApp.fontScale) > 0.001
           ) {
             void syncWindowSize();
           }
@@ -698,8 +740,9 @@
           void ensureYearLoaded(viewYear, true);
           if (hasEnabledSubs) void runSubscriptionSync(true);
         },
-        onHoverFadeChanged: (hovered) => {
-          hoverFaded = hovered;
+        onHoverFadeChanged: ({ faded, direct }) => {
+          hoverFaded = faded;
+          hoverFadeDirect = direct;
         },
         onAlertAction: (ev) => {
           if (ev.sourceWidget !== 'calendar') return;
@@ -749,6 +792,7 @@
     })();
 
     return () => {
+      calendarSaver.cancel();
       for (const el of wheelTargets) {
         el.removeEventListener('wheel', handleCalendarWheel);
       }
@@ -776,19 +820,22 @@
   <div
     bind:this={shellEl}
     class="widget-shell"
-    class:controls-visible={isHovering || hoverFaded}
+    class:controls-visible={isHovering || hoverFadeDirect}
     class:hover-faded={appearance.hoverFadeEnabled && hoverFaded && !showSettings && !reminderFormOpen}
+    class:hover-faded-peer={appearance.hoverFadeEnabled && hoverFaded && !hoverFadeDirect && !showSettings && !reminderFormOpen}
     style="zoom: {effectiveUiScale()}; {inBrowserPreview ? `width: ${BASE_WIDTH}px; height: ${computeTargetHeight()}px;` : ''}"
     onmouseenter={() => {
       isHovering = true;
       if (inBrowserPreview && appearance.hoverFadeEnabled && !showSettings) {
         hoverFaded = true;
+        hoverFadeDirect = true;
       }
     }}
     onmouseleave={() => {
       isHovering = false;
       if (inBrowserPreview) {
         hoverFaded = false;
+        hoverFadeDirect = false;
       }
     }}
   >
@@ -940,7 +987,7 @@
               class="day-cell"
               class:outside={!cell.inMonth}
               class:holiday={cell.isHoliday}
-              class:named-holiday={cell.isHoliday && cell.badge !== ''}
+              class:named-holiday={cell.isHoliday && cell.badge !== '' && !cell.isSolarTag}
               class:makeup={cell.isMakeup}
               class:today={cell.isToday}
               class:selected={cell.iso === selectedIso}
@@ -949,7 +996,7 @@
             >
               <span class="day-num t-num">{cell.day}</span>
               {#if cell.badge}
-                <span class="day-tag">{cell.badge}</span>
+                <span class="day-tag" class:solar-tag={cell.isSolarTag}>{cell.badge}</span>
               {/if}
               {#if cell.dotColors.length > 0}
                 <span class="day-dots" aria-hidden="true">
@@ -975,6 +1022,12 @@
                   <span class="sel-badge holiday">例假日</span>
                 {:else}
                   <span class="sel-badge normal">上班日</span>
+                {/if}
+                {#if selectedDayDetail().solarTerm}
+                  {@const st = selectedDayDetail().solarTerm!}
+                  <span class="sel-badge solar" class:exact={st.isExactDay} title={st.tooltip}>
+                    {st.name}
+                  </span>
                 {/if}
               </div>
 
@@ -1496,6 +1549,10 @@
     white-space: nowrap;
   }
 
+  .day-tag.solar-tag {
+    color: var(--accent-primary);
+  }
+
   .day-dots {
     position: absolute;
     bottom: 2px;
@@ -1568,6 +1625,16 @@
   .sel-badge.normal {
     background: var(--surface-pill);
     color: var(--text-secondary);
+  }
+
+  .sel-badge.solar {
+    background: var(--accent-soft);
+    color: var(--accent-primary);
+  }
+
+  .sel-badge.solar.exact {
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
   }
 
   .add-rem-btn {

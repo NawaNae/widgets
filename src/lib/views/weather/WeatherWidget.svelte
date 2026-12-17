@@ -6,6 +6,7 @@
   } from '../../controllers/hoverFade';
   import {
     applyWindowAppearance,
+    createCoalescedSaver,
     getSuiteConfig,
     getVisibleWidgets,
     getWeatherBundle,
@@ -55,6 +56,7 @@
   let showSettings = $state(false);
   let isHovering = $state(false);
   let hoverFaded = $state(false);
+  let hoverFadeDirect = $state(false);
   let visibleWidgets = $state<string[]>(['weather']);
   let activeAlertModal = $state<{ open: boolean; alert: WeatherAlert | null }>({
     open: false,
@@ -97,6 +99,7 @@
     hoverReporter?.sync(paused);
     if (!appearance.hoverFadeEnabled) {
       hoverFaded = false;
+      hoverFadeDirect = false;
     }
   });
 
@@ -127,7 +130,7 @@
     if (activeTab === 'daily') {
       return 446 + metricExtra;
     }
-    const base = 276 + metricExtra;
+    const base = 294 + metricExtra;
     return weather.showHourlyChart ? base + 34 : base;
   }
 
@@ -154,12 +157,19 @@
     void resizeWidgetWindow(BASE_WIDTH * scale, targetH * scale);
   }
 
+  const weatherSaver = createCoalescedSaver(
+    saveWeatherConfig,
+    (st) => {
+      effectState = st;
+    },
+    110,
+  );
+
   async function updateWeatherConfig(patch: Partial<WeatherWidgetConfig>) {
     const prev = suiteConfig.weather;
+    const prevApp = appearance;
     const nextWeather: WeatherWidgetConfig = { ...prev, ...patch };
     suiteConfig = { ...suiteConfig, weather: nextWeather };
-
-    effectState = await saveWeatherConfig(nextWeather);
 
     const needsRefetch =
       patch.county !== undefined ||
@@ -167,10 +177,23 @@
       patch.useLiveObs !== undefined ||
       patch.moenvApiKey !== undefined;
 
+    const nextApp = resolveAppearance(suiteConfig.global, nextWeather.overrides);
+    const needsResize =
+      patch.showForecast !== undefined ||
+      patch.showExtraMetrics !== undefined ||
+      patch.visibleMetrics !== undefined ||
+      patch.showHourlyChart !== undefined ||
+      Math.abs(nextApp.widgetScale - prevApp.widgetScale) > 0.001 ||
+      Math.abs(nextApp.fontScale - prevApp.fontScale) > 0.001;
+
+    weatherSaver.schedule(nextWeather, needsRefetch);
+
     if (needsRefetch) {
       await refreshWeather(patch.moenvApiKey !== undefined);
     }
-    syncWindowSize();
+    if (needsResize) {
+      syncWindowSize();
+    }
   }
 
   async function handleSelectLocation(county: string, township: string) {
@@ -286,20 +309,29 @@
 
       cleanupEvents = await listenSuiteEvents({
         onConfigUpdated: (updated) => {
-          const prevScale = appearance.widgetScale;
-          const prevFont = appearance.fontScale;
+          const prevApp = appearance;
           const prevForecast = weather.showForecast;
           const prevExtra = weather.showExtraMetrics;
           const prevMetricsLen = (weather.visibleMetrics ?? DEFAULT_VISIBLE_WEATHER_METRICS).length;
           const prevChart = weather.showHourlyChart;
+          if (weatherSaver.isBusy()) {
+            suiteConfig = { ...updated, weather: suiteConfig.weather };
+            return;
+          }
           suiteConfig = updated;
-          void applyWindowAppearance('weather').then((st) => {
-            effectState = st;
-          });
           const nextApp = resolveAppearance(updated.global, updated.weather.overrides);
           if (
-            Math.abs(nextApp.widgetScale - prevScale) > 0.001 ||
-            Math.abs(nextApp.fontScale - prevFont) > 0.001 ||
+            nextApp.theme !== prevApp.theme ||
+            nextApp.backdropMode !== prevApp.backdropMode ||
+            nextApp.cornerStyle !== prevApp.cornerStyle
+          ) {
+            void applyWindowAppearance('weather').then((st) => {
+              effectState = st;
+            });
+          }
+          if (
+            Math.abs(nextApp.widgetScale - prevApp.widgetScale) > 0.001 ||
+            Math.abs(nextApp.fontScale - prevApp.fontScale) > 0.001 ||
             updated.weather.showForecast !== prevForecast ||
             updated.weather.showExtraMetrics !== prevExtra ||
             (updated.weather.visibleMetrics ?? DEFAULT_VISIBLE_WEATHER_METRICS).length !== prevMetricsLen ||
@@ -314,8 +346,9 @@
         },
         onTrayRefresh: () => void refreshWeather(true),
         onTrayTogglePin: () => void handleTogglePin(),
-        onHoverFadeChanged: (hovered) => {
-          hoverFaded = hovered;
+        onHoverFadeChanged: ({ faded, direct }) => {
+          hoverFaded = faded;
+          hoverFadeDirect = direct;
         },
       });
 
@@ -326,6 +359,7 @@
     })();
 
     return () => {
+      weatherSaver.cancel();
       hoverReporter?.destroy();
       hoverReporter = null;
       ro?.disconnect();
@@ -348,19 +382,22 @@
   <div
     bind:this={shellEl}
     class="widget-shell"
-    class:controls-visible={isHovering || hoverFaded}
+    class:controls-visible={isHovering || hoverFadeDirect}
     class:hover-faded={appearance.hoverFadeEnabled && hoverFaded && !isModalOpen}
+    class:hover-faded-peer={appearance.hoverFadeEnabled && hoverFaded && !hoverFadeDirect && !isModalOpen}
     style="zoom: {effectiveUiScale()}; {inBrowserPreview ? `width: ${BASE_WIDTH}px; height: ${computeTargetHeight()}px;` : ''}"
     onmouseenter={() => {
       isHovering = true;
       if (inBrowserPreview && appearance.hoverFadeEnabled && !isModalOpen) {
         hoverFaded = true;
+        hoverFadeDirect = true;
       }
     }}
     onmouseleave={() => {
       isHovering = false;
       if (inBrowserPreview) {
         hoverFaded = false;
+        hoverFadeDirect = false;
       }
     }}
   >
@@ -767,7 +804,7 @@
     border-color: var(--accent-primary);
   }
 
-  .widget-shell.hover-faded .tab-pill.active {
+  .widget-shell.hover-faded:not(.hover-faded-peer) .tab-pill.active {
     background-color: var(--accent-primary);
     color: var(--accent-contrast);
   }

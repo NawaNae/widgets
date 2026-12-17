@@ -9,6 +9,16 @@ import type {
   CalendarYearData,
 } from '../models/calendar';
 import {
+  DEFAULT_MARKET_CONFIG,
+  type ChartTimeframe,
+  type MarketOverviewBundle,
+  type MarketRegion,
+  type MarketWidgetConfig,
+  type PinnedTickerWindow,
+  type TickerChartBundle,
+  type TickerSearchItem,
+} from '../models/market';
+import {
   DEFAULT_CALENDAR_CONFIG,
   DEFAULT_CLOCK_CONFIG,
   DEFAULT_GLOBAL_SETTINGS,
@@ -17,8 +27,11 @@ import {
   DEFAULT_WEATHER_CONFIG,
   type CalendarWidgetConfig,
   type ClockWidgetConfig,
+  type ConfigStorageStatus,
   type GlobalSettings,
+  type ImportSettingsMode,
   type InteractiveRect,
+  type ResetSettingsSection,
   type SuiteConfig,
   type WeatherWidgetConfig,
   type WidgetDescriptor,
@@ -29,6 +42,84 @@ import type { DetectedLocation, TownshipInfo, WeatherBundle } from '../models/we
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+export interface CoalescedSaver<T, R> {
+  schedule: (value: T, immediate?: boolean) => void;
+  isBusy: () => boolean;
+  cancel: () => void;
+}
+
+/**
+ * Coalesce high-frequency UI updates (color pickers, range sliders) into serialized IPC calls
+ * with at most one in-flight request and a trailing-edge flush so rapid drags never flood
+ * the Rust/Win32 pipeline or overwrite newer local edits with stale broadcast echoes.
+ */
+export function createCoalescedSaver<T, R>(
+  saveFn: (value: T) => Promise<R>,
+  onResult?: (res: R) => void,
+  throttleMs = 110,
+): CoalescedSaver<T, R> {
+  let pending: T | null = null;
+  let inFlight = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let lastSentAt = 0;
+  let suppressEchoUntil = 0;
+
+  const pump = async () => {
+    if (inFlight || pending === null) return;
+    const now = Date.now();
+    const wait = Math.max(0, lastSentAt + throttleMs - now);
+    if (wait > 0) {
+      if (!timer) {
+        timer = setTimeout(() => {
+          timer = null;
+          void pump();
+        }, wait);
+      }
+      return;
+    }
+
+    const next = pending;
+    pending = null;
+    inFlight = true;
+    lastSentAt = Date.now();
+    suppressEchoUntil = lastSentAt + throttleMs + 180;
+    try {
+      const res = await saveFn(next);
+      onResult?.(res);
+    } catch {
+      // Ignore transient IPC errors during rapid updates or window teardown
+    } finally {
+      inFlight = false;
+      if (pending !== null) {
+        void pump();
+      }
+    }
+  };
+
+  return {
+    schedule: (value: T, immediate = false) => {
+      pending = value;
+      suppressEchoUntil = Date.now() + throttleMs + 220;
+      if (immediate) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        lastSentAt = 0;
+      }
+      void pump();
+    },
+    isBusy: () => inFlight || pending !== null || timer !== null || Date.now() < suppressEchoUntil,
+    cancel: () => {
+      pending = null;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    },
+  };
 }
 
 const SUITE_LS_KEY = 'tww_suite_config_v4';
@@ -82,6 +173,11 @@ function loadPreviewConfig(): SuiteConfig {
         ...DEFAULT_CLOCK_CONFIG,
         ...(parsed.clock ?? {}),
         overrides: { enabled: false, ...(parsed.clock?.overrides ?? {}) },
+      },
+      market: {
+        ...DEFAULT_MARKET_CONFIG,
+        ...(parsed.market ?? {}),
+        overrides: { enabled: false, ...(parsed.market?.overrides ?? {}) },
       },
       openWidgets: parsed.openWidgets ?? ['weather'],
       widgetOverrides: parsed.widgetOverrides ?? {},
@@ -291,6 +387,162 @@ export async function syncCalendarSubscriptions(
   return invoke<CalendarSyncResult>('sync_calendar_subscriptions', { forceRefresh });
 }
 
+// ── Market Controller IPC ────────────────────────────────────────────────────
+
+function makePreviewOverview(): MarketOverviewBundle {
+  const mk = (
+    symbol: string,
+    name: string,
+    region: MarketRegion,
+    isIndex: boolean,
+    price: number,
+    prev: number,
+    spark: number[],
+  ) => ({
+    symbol,
+    name,
+    region,
+    isIndex,
+    currency: region === 'TW' ? 'TWD' : 'USD',
+    price,
+    previousClose: prev,
+    change: price - prev,
+    changePercent: ((price - prev) / prev) * 100,
+    open: spark[0],
+    dayHigh: Math.max(...spark),
+    dayLow: Math.min(...spark),
+    volume: isIndex ? 0 : 28450000,
+    marketState: 'REGULAR',
+    sparkline: spark,
+    updatedAt: '13:25:00',
+    error: null,
+  });
+  return {
+    indices: [
+      mk('^TWII', '加權指數', 'TW', true, 23142.5, 22886.1, [22910, 22980, 23020, 22990, 23080, 23142.5]),
+      mk('^GSPC', 'S&P 500', 'US', true, 6051.2, 6022.4, [6028, 6035, 6019, 6040, 6047, 6051.2]),
+      mk('^SOX', '費城半導體', 'US', true, 5180.4, 5223.1, [5220, 5205, 5212, 5192, 5175, 5180.4]),
+      mk('^IXIC', 'NASDAQ', 'US', true, 19840.1, 19712.0, [19730, 19760, 19795, 19810, 19825, 19840.1]),
+    ],
+    watchlist: [
+      mk('2330.TW', '台積電', 'TW', false, 1085, 1060, [1065, 1070, 1075, 1072, 1080, 1085]),
+      mk('2454.TW', '聯發科', 'TW', false, 1360, 1370, [1375, 1370, 1365, 1368, 1358, 1360]),
+      mk('0050.TW', '元大台灣50', 'TW', false, 196.4, 194.0, [194.2, 194.8, 195.1, 195.6, 196.0, 196.4]),
+      mk('NVDA', 'NVIDIA', 'US', false, 138.6, 134.32, [135.0, 136.2, 135.8, 137.4, 138.1, 138.6]),
+      mk('AAPL', 'Apple', 'US', false, 248.12, 248.64, [249.0, 248.5, 248.2, 247.9, 248.3, 248.12]),
+    ],
+    twMarketOpen: true,
+    usMarketOpen: false,
+    updatedAt: '13:25:00',
+  };
+}
+
+export async function getMarketOverview(forceRefresh = false): Promise<MarketOverviewBundle> {
+  if (!isTauriRuntime()) return makePreviewOverview();
+  return invoke<MarketOverviewBundle>('get_market_overview', { forceRefresh });
+}
+
+export async function getTickerChart(params: {
+  symbol: string;
+  name?: string;
+  region?: MarketRegion;
+  isIndex?: boolean;
+  timeframe: ChartTimeframe;
+  forceRefresh?: boolean;
+}): Promise<TickerChartBundle> {
+  if (!isTauriRuntime()) {
+    const ov = makePreviewOverview();
+    const quote =
+      [...ov.indices, ...ov.watchlist].find((q) => q.symbol === params.symbol) ?? ov.watchlist[0];
+    const bars = Array.from({ length: 80 }, (_, i) => {
+      const base = quote.previousClose * (0.94 + i * 0.001 + Math.sin(i * 0.35) * 0.015);
+      const close = base * (1 + Math.cos(i * 0.6) * 0.008);
+      return {
+        timestamp: 1730000000 + i * 86400,
+        label: params.timeframe === 'intraday' ? `09:${String(i % 60).padStart(2, '0')}` : `10/${String((i % 28) + 1).padStart(2, '0')}`,
+        open: base,
+        high: Math.max(base, close) * 1.008,
+        low: Math.min(base, close) * 0.992,
+        close,
+        volume: 1200000 + (i % 9) * 350000,
+      };
+    });
+    return {
+      quote,
+      timeframe: params.timeframe,
+      bars,
+      indicators: {
+        mas: [5, 20, 60].map((period) => ({
+          period,
+          values: bars.map((_, i) => (i + 1 >= period ? bars[i].close : null)),
+        })),
+        volMa5: bars.map((b) => b.volume),
+        vwap: bars.map((b) => b.close),
+        kdK: bars.map((_, i) => 45 + Math.sin(i * 0.3) * 30),
+        kdD: bars.map((_, i) => 45 + Math.sin(i * 0.3 - 0.5) * 26),
+        macdDif: bars.map((_, i) => Math.sin(i * 0.25) * 12),
+        macdDea: bars.map((_, i) => Math.sin(i * 0.25 - 0.4) * 10),
+        macdOsc: bars.map((_, i) => Math.cos(i * 0.25) * 4),
+      },
+      sourceNote: '瀏覽器預覽模擬線圖',
+    };
+  }
+  return invoke<TickerChartBundle>('get_ticker_chart', {
+    symbol: params.symbol,
+    name: params.name ?? null,
+    region: params.region ?? null,
+    isIndex: params.isIndex ?? null,
+    timeframe: params.timeframe,
+    forceRefresh: params.forceRefresh ?? false,
+  });
+}
+
+export async function searchTickers(query: string): Promise<TickerSearchItem[]> {
+  if (!isTauriRuntime()) {
+    return [
+      { symbol: '2330.TW', name: '台積電', exchange: 'TWSE', region: 'TW', isIndex: false },
+      { symbol: '^TWII', name: '加權指數', exchange: 'TWSE', region: 'TW', isIndex: true },
+      { symbol: 'NVDA', name: 'NVIDIA', exchange: 'NASDAQ', region: 'US', isIndex: false },
+    ];
+  }
+  return invoke<TickerSearchItem[]>('search_tickers', { query });
+}
+
+export async function saveMarketConfig(market: MarketWidgetConfig): Promise<WindowEffectState> {
+  if (!isTauriRuntime()) {
+    const cfg = loadPreviewConfig();
+    cfg.market = market;
+    savePreviewConfig(cfg);
+    return { nativeCornerRadiusPx: null, supportsNativeRound: true };
+  }
+  return invoke<WindowEffectState>('save_market_config', { market });
+}
+
+export async function openTickerWindow(params: {
+  symbol: string;
+  name?: string;
+  region?: MarketRegion;
+  isIndex?: boolean;
+  compact?: boolean;
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('open_ticker_window', {
+    symbol: params.symbol,
+    name: params.name ?? null,
+    region: params.region ?? null,
+    isIndex: params.isIndex ?? null,
+    compact: params.compact ?? false,
+  });
+}
+
+export async function setTickerWindowPinned(
+  ticker: PinnedTickerWindow,
+  pinned: boolean,
+): Promise<PinnedTickerWindow[]> {
+  if (!isTauriRuntime()) return pinned ? [ticker] : [];
+  return invoke<PinnedTickerWindow[]>('set_ticker_window_pinned', { ticker, pinned });
+}
+
 // ── Settings Controller IPC ──────────────────────────────────────────────────
 
 export async function getSuiteConfig(): Promise<SuiteConfig> {
@@ -383,6 +635,83 @@ export async function setHoverInteractiveRects(
   }
 }
 
+export async function getConfigStorageStatus(): Promise<ConfigStorageStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      configDir: '(瀏覽器預覽模式 / localStorage)',
+      userSettingsPath: 'localStorage',
+      schemaVersion: 5,
+      appVersion: '0.4.1',
+      customFieldCount: 0,
+      customizedSections: [],
+      backups: [],
+      defaultsPushVersion: 'bundled-v5',
+      defaultsPushSource: 'bundled',
+      defaultsPushSyncedAt: null,
+      extraPalettes: [],
+      lastMigrationNote: null,
+    };
+  }
+  return invoke<ConfigStorageStatus>('get_config_storage_status');
+}
+
+export async function exportUserSettings(includeApiKeys = false): Promise<string> {
+  if (!isTauriRuntime()) {
+    const cfg = loadPreviewConfig();
+    return JSON.stringify(
+      {
+        format: 'taiwan-widget-suite-user-settings',
+        schemaVersion: 5,
+        overrides: cfg,
+      },
+      null,
+      2,
+    );
+  }
+  return invoke<string>('export_user_settings', { includeApiKeys });
+}
+
+export async function importUserSettings(
+  rawJson: string,
+  mode: ImportSettingsMode,
+): Promise<SuiteConfig> {
+  if (!isTauriRuntime()) {
+    const parsed = JSON.parse(rawJson) as { overrides?: Partial<SuiteConfig> };
+    const next = { ...loadPreviewConfig(), ...(parsed.overrides ?? {}) } as SuiteConfig;
+    savePreviewConfig(next);
+    return next;
+  }
+  return invoke<SuiteConfig>('import_user_settings', { rawJson, mode });
+}
+
+export async function resetSettingsSection(section: ResetSettingsSection): Promise<SuiteConfig> {
+  if (!isTauriRuntime()) {
+    const next = structuredClone(DEFAULT_SUITE_CONFIG);
+    savePreviewConfig(next);
+    return next;
+  }
+  return invoke<SuiteConfig>('reset_settings_section', { section });
+}
+
+export async function restoreConfigBackup(filename: string): Promise<SuiteConfig> {
+  if (!isTauriRuntime()) {
+    return loadPreviewConfig();
+  }
+  return invoke<SuiteConfig>('restore_config_backup', { filename });
+}
+
+export async function syncPushedDefaultsNow(): Promise<ConfigStorageStatus> {
+  if (!isTauriRuntime()) {
+    return getConfigStorageStatus();
+  }
+  return invoke<ConfigStorageStatus>('sync_pushed_defaults_now');
+}
+
+export async function openConfigFolder(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('open_config_folder');
+}
+
 // ── Updater Controller IPC ───────────────────────────────────────────────────
 
 export async function getAppVersion(): Promise<string> {
@@ -461,6 +790,15 @@ export async function listWidgets(): Promise<WidgetDescriptor[]> {
         description: '寫實實體鐘、玻璃實體鐘、電子鐘與純數字鐘，支援全透明光暈與滑鼠穿透',
         defaultWidth: 300,
         defaultHeight: 300,
+        implemented: true,
+      },
+      {
+        id: 'market',
+        windowLabel: 'widget-market',
+        title: '台美股看盤',
+        description: '台股大盤、美股指數與多支自選個股總覽，支援分時曲線、K線、均線、量、KD、MACD 與獨立盯盤視窗',
+        defaultWidth: 380,
+        defaultHeight: 452,
         implemented: true,
       },
     ];
@@ -566,12 +904,17 @@ export async function resizeWidgetWindow(width: number, height: number): Promise
   }
 }
 
+export interface HoverFadeEventPayload {
+  faded: boolean;
+  direct: boolean;
+}
+
 export async function listenSuiteEvents(handlers: {
   onConfigUpdated?: (cfg: SuiteConfig) => void;
   onWidgetsVisibilityChanged?: (visibleIds: string[]) => void;
   onTrayRefresh?: () => void;
   onTrayTogglePin?: () => void;
-  onHoverFadeChanged?: (hovered: boolean) => void;
+  onHoverFadeChanged?: (state: HoverFadeEventPayload) => void;
   onUpdateStatus?: (result: UpdateCheckResult) => void;
   onFocusSettingsSection?: (section: string) => void;
   onAlertPayload?: (payload: AlarmAlertPayload) => void;
@@ -602,8 +945,16 @@ export async function listenSuiteEvents(handlers: {
   if (handlers.onHoverFadeChanged) {
     const win = getCurrentWindow();
     unsubs.push(
-      await win.listen<boolean>('hover-fade-changed', (ev) => {
-        handlers.onHoverFadeChanged?.(Boolean(ev.payload));
+      await win.listen<HoverFadeEventPayload | boolean>('hover-fade-changed', (ev) => {
+        const raw = ev.payload;
+        if (typeof raw === 'boolean') {
+          handlers.onHoverFadeChanged?.({ faded: raw, direct: raw });
+        } else if (raw && typeof raw === 'object') {
+          handlers.onHoverFadeChanged?.({
+            faded: Boolean(raw.faded),
+            direct: Boolean(raw.direct),
+          });
+        }
       }),
     );
   }

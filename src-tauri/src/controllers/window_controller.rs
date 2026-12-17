@@ -1,3 +1,6 @@
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
 use tauri::menu::CheckMenuItem;
 use tauri::window::Color;
 use tauri::{
@@ -7,12 +10,16 @@ use tauri::{
 use tauri_plugin_opener::OpenerExt;
 
 use crate::controllers::settings_controller::{
-    effective_circular_mask, resolve_for_widget, SETTINGS_UPDATED_EVENT,
+    effective_circular_mask, persist_config_snapshot, resolve_for_widget, SETTINGS_UPDATED_EVENT,
 };
 use crate::controllers::AppState;
-use crate::models::{AlarmAlertPayload, AlertActionPayload};
-use crate::services::config_store::persist_suite_config;
-use crate::services::window_effects::{apply_click_through, apply_window_effects};
+use crate::models::{ticker_window_label, AlarmAlertPayload, AlertActionPayload, MarketRegion};
+use crate::services::window_effects::{
+    apply_click_through, apply_window_effects, clear_window_effect_cache,
+};
+use crate::services::window_state_store::{
+    capture_window_geometry, restore_window_position_if_valid, save_window_state_map,
+};
 use crate::widgets::{builtin_widgets, find_widget, WidgetDescriptor};
 
 pub const SETTINGS_CENTER_LABEL: &str = "settings-center";
@@ -27,6 +34,7 @@ pub struct TrayMenuState {
     pub weather: CheckMenuItem<Wry>,
     pub calendar: CheckMenuItem<Wry>,
     pub clock: CheckMenuItem<Wry>,
+    pub market: CheckMenuItem<Wry>,
     pub clock_click_through: CheckMenuItem<Wry>,
 }
 
@@ -54,6 +62,9 @@ pub fn sync_tray_menu_state(app: &AppHandle) {
         let _ = tray_state
             .clock
             .set_checked(visible.iter().any(|w| w == "clock"));
+        let _ = tray_state
+            .market
+            .set_checked(visible.iter().any(|w| w == "market"));
 
         if let Some(st) = app.try_state::<AppState>() {
             if let Ok(cfg) = st.config.try_read() {
@@ -80,10 +91,61 @@ pub fn record_open_widget(app: &AppHandle, widget_id: &str, is_open: bool) {
             } else {
                 guard.open_widgets.retain(|w| w != &id);
             }
-            let _ = persist_suite_config(&guard);
             guard.clone()
         };
+        let _ = persist_config_snapshot(&st, &updated, &["openWidgets"]).await;
         let _ = app_handle.emit(SETTINGS_UPDATED_EVENT, &updated);
+    });
+}
+
+/// Restore saved outer desktop coordinates for `label` if they still fall inside a connected monitor.
+pub fn restore_saved_window_position(app: &AppHandle, win: &WebviewWindow, label: &str) {
+    let Some(st) = app.try_state::<AppState>() else {
+        return;
+    };
+    let saved = st
+        .window_states
+        .read()
+        .ok()
+        .and_then(|map| map.windows.get(label).copied());
+    if let Some(geom) = saved {
+        let _ = restore_window_position_if_valid(win, &geom);
+    }
+}
+
+/// Record window position/size changes with a 500ms coalesced background disk write to `window-state.json`.
+pub fn schedule_window_geometry_save(app: &AppHandle, win: &WebviewWindow, label: &str) {
+    let Some(geom) = capture_window_geometry(win) else {
+        return;
+    };
+    let Some(st) = app.try_state::<AppState>() else {
+        return;
+    };
+    if let Ok(mut map) = st.window_states.write() {
+        if map.windows.get(label) == Some(&geom) {
+            return;
+        }
+        map.windows.insert(label.to_string(), geom);
+    } else {
+        return;
+    }
+
+    let seq = st
+        .window_state_flush_seq
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(1);
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let st = app_handle.state::<AppState>();
+        if st.window_state_flush_seq.load(Ordering::Relaxed) != seq {
+            return;
+        }
+        let snapshot = match st.window_states.read() {
+            Ok(m) => m.clone(),
+            Err(_) => return,
+        };
+        let _ = tokio::task::spawn_blocking(move || save_window_state_map(&snapshot)).await;
     });
 }
 
@@ -108,6 +170,7 @@ pub fn ensure_widget_window(app: &AppHandle, widget_id: &str) -> Result<(), Stri
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
+        clear_window_effect_cache(&desc.window_label);
         reapply_widget_effects(app, &win, &desc.id);
         record_open_widget(app, &desc.id, true);
         sync_tray_menu_state(app);
@@ -124,6 +187,7 @@ pub fn ensure_widget_window(app: &AppHandle, widget_id: &str) -> Result<(), Stri
     let (min_w, min_h, max_w, max_h) = match desc.id.as_str() {
         "calendar" => (260.0, 280.0, 560.0, 740.0),
         "clock" => (180.0, 96.0, 760.0, 760.0),
+        "market" => (320.0, 260.0, 1080.0, 900.0),
         _ => (252.0, 128.0, 520.0, 780.0),
     };
 
@@ -139,20 +203,28 @@ pub fn ensure_widget_window(app: &AppHandle, widget_id: &str) -> Result<(), Stri
         .decorations(false)
         .transparent(true)
         .background_color(Color(0, 0, 0, 0))
-        .shadow(true)
+        .shadow(cfg!(not(target_os = "windows")))
         .skip_taskbar(true)
         .center()
         .build()
         .map_err(|e| format!("開啟 {} 視窗失敗: {}", desc.title, e))?;
 
+    restore_saved_window_position(app, &win, &desc.window_label);
     reapply_widget_effects(app, &win, &desc.id);
 
     let win_clone = win.clone();
     let app_handle = app.clone();
     let id_clone = desc.id.clone();
+    let label_clone = desc.window_label.clone();
     win.on_window_event(move |event| match event {
-        WindowEvent::Resized(_) if id_clone == "clock" => {
-            reapply_widget_effects(&app_handle, &win_clone, &id_clone);
+        WindowEvent::Moved(_) => {
+            schedule_window_geometry_save(&app_handle, &win_clone, &label_clone);
+        }
+        WindowEvent::Resized(_) => {
+            schedule_window_geometry_save(&app_handle, &win_clone, &label_clone);
+            if id_clone == "clock" {
+                reapply_widget_effects(&app_handle, &win_clone, &id_clone);
+            }
         }
         WindowEvent::CloseRequested { api, .. } => {
             let st = app_handle.state::<AppState>();
@@ -229,7 +301,7 @@ pub fn ensure_settings_center_window(app: &AppHandle) -> Result<(), String> {
         .decorations(false)
         .transparent(true)
         .background_color(Color(0, 0, 0, 0))
-        .shadow(true)
+        .shadow(cfg!(not(target_os = "windows")))
         .skip_taskbar(true)
         .center()
         .build()
@@ -241,6 +313,19 @@ pub fn ensure_settings_center_window(app: &AppHandle) -> Result<(), String> {
             let _ = apply_window_effects(&win, &resolved, false, false);
         }
     }
+    restore_saved_window_position(app, &win, SETTINGS_CENTER_LABEL);
+
+    let win_clone = win.clone();
+    let app_handle = app.clone();
+    win.on_window_event(move |event| match event {
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+            schedule_window_geometry_save(&app_handle, &win_clone, SETTINGS_CENTER_LABEL);
+        }
+        WindowEvent::Destroyed => {
+            clear_window_effect_cache(SETTINGS_CENTER_LABEL);
+        }
+        _ => {}
+    });
 
     Ok(())
 }
@@ -248,6 +333,93 @@ pub fn ensure_settings_center_window(app: &AppHandle) -> Result<(), String> {
 pub fn open_settings_center_with_section(app: &AppHandle, section: &str) -> Result<(), String> {
     ensure_settings_center_window(app)?;
     let _ = app.emit("settings-center-focus-section", section);
+    Ok(())
+}
+
+fn encode_query_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() * 2);
+    for b in raw.as_bytes() {
+        let ch = *b as char;
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~') {
+            out.push(ch);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+/// Open (or focus) a detached floating window dedicated to a single stock or market index.
+/// Multiple distinct tickers can be opened simultaneously (`widget-ticker-<sanitized>`).
+pub fn ensure_ticker_window(
+    app: &AppHandle,
+    symbol: &str,
+    name: &str,
+    region: MarketRegion,
+    is_index: bool,
+    compact: bool,
+) -> Result<(), String> {
+    let label = ticker_window_label(symbol);
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        clear_window_effect_cache(&label);
+        reapply_widget_effects(app, &win, &label);
+        return Ok(());
+    }
+
+    let region_str = match region {
+        MarketRegion::Tw => "TW",
+        MarketRegion::Us => "US",
+        MarketRegion::Index => "INDEX",
+    };
+    let url_str = format!(
+        "index.html?view=ticker&symbol={}&name={}&region={}&isIndex={}&compact={}",
+        encode_query_component(symbol),
+        encode_query_component(name),
+        region_str,
+        if is_index { "1" } else { "0" },
+        if compact { "1" } else { "0" },
+    );
+    let url = WebviewUrl::App(url_str.into());
+    let (init_w, init_h) = if compact {
+        (292.0, 186.0)
+    } else {
+        (580.0, 468.0)
+    };
+
+    let win = WebviewWindowBuilder::new(app, &label, url)
+        .title(format!("{} ({})", name, symbol))
+        .inner_size(init_w, init_h)
+        .min_inner_size(248.0, 152.0)
+        .max_inner_size(1120.0, 860.0)
+        .resizable(true)
+        .decorations(false)
+        .transparent(true)
+        .background_color(Color(0, 0, 0, 0))
+        .shadow(cfg!(not(target_os = "windows")))
+        .skip_taskbar(true)
+        .center()
+        .build()
+        .map_err(|e| format!("開啟 {} 獨立看盤視窗失敗: {}", name, e))?;
+
+    restore_saved_window_position(app, &win, &label);
+    reapply_widget_effects(app, &win, &label);
+
+    let win_clone = win.clone();
+    let app_handle = app.clone();
+    let label_clone = label.clone();
+    win.on_window_event(move |event| match event {
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+            schedule_window_geometry_save(&app_handle, &win_clone, &label_clone);
+        }
+        WindowEvent::Destroyed => {
+            clear_window_effect_cache(&label_clone);
+        }
+        _ => {}
+    });
+
     Ok(())
 }
 
@@ -288,7 +460,7 @@ pub async fn ensure_alert_popup_window(
         .decorations(false)
         .transparent(true)
         .background_color(Color(0, 0, 0, 0))
-        .shadow(true)
+        .shadow(cfg!(not(target_os = "windows")))
         .always_on_top(true)
         .skip_taskbar(true)
         .center()
