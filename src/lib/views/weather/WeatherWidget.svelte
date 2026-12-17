@@ -22,6 +22,7 @@
   import { buildAppearanceRootStyle } from '../../models/appearance';
   import {
     DEFAULT_SUITE_CONFIG,
+    DEFAULT_VISIBLE_WEATHER_METRICS,
     resolveAppearance,
     type SuiteConfig,
     type WeatherWidgetConfig,
@@ -52,6 +53,7 @@
   let activeTab = $state<ActiveTab>('hourly');
   let showLocation = $state(false);
   let showSettings = $state(false);
+  let isHovering = $state(false);
   let hoverFaded = $state(false);
   let visibleWidgets = $state<string[]>(['weather']);
   let activeAlertModal = $state<{ open: boolean; alert: WeatherAlert | null }>({
@@ -89,6 +91,9 @@
     void showForecast;
     void activeTab;
     void bundle;
+    void hoverFaded;
+    void weather.showExtraMetrics;
+    void weather.visibleMetrics;
     hoverReporter?.sync(paused);
     if (!appearance.hoverFadeEnabled) {
       hoverFaded = false;
@@ -112,13 +117,17 @@
     if (showSettings || showLocation || activeAlertModal.open) {
       return 540;
     }
+    const metricCount = weather.showExtraMetrics
+      ? (weather.visibleMetrics ?? DEFAULT_VISIBLE_WEATHER_METRICS).length
+      : 0;
+    const metricExtra = metricCount === 0 ? 0 : metricCount > 4 ? 76 : 42;
     if (!showForecast) {
-      return weather.showExtraMetrics ? 198 : 142;
+      return 140 + metricExtra;
     }
     if (activeTab === 'daily') {
-      return 492;
+      return 446 + metricExtra;
     }
-    const base = weather.showExtraMetrics ? 338 : 276;
+    const base = 276 + metricExtra;
     return weather.showHourlyChart ? base + 34 : base;
   }
 
@@ -281,6 +290,7 @@
           const prevFont = appearance.fontScale;
           const prevForecast = weather.showForecast;
           const prevExtra = weather.showExtraMetrics;
+          const prevMetricsLen = (weather.visibleMetrics ?? DEFAULT_VISIBLE_WEATHER_METRICS).length;
           const prevChart = weather.showHourlyChart;
           suiteConfig = updated;
           void applyWindowAppearance('weather').then((st) => {
@@ -292,6 +302,7 @@
             Math.abs(nextApp.fontScale - prevFont) > 0.001 ||
             updated.weather.showForecast !== prevForecast ||
             updated.weather.showExtraMetrics !== prevExtra ||
+            (updated.weather.visibleMetrics ?? DEFAULT_VISIBLE_WEATHER_METRICS).length !== prevMetricsLen ||
             updated.weather.showHourlyChart !== prevChart
           ) {
             void syncWindowSize();
@@ -337,14 +348,17 @@
   <div
     bind:this={shellEl}
     class="widget-shell"
+    class:controls-visible={isHovering || hoverFaded}
     class:hover-faded={appearance.hoverFadeEnabled && hoverFaded && !isModalOpen}
     style="zoom: {effectiveUiScale()}; {inBrowserPreview ? `width: ${BASE_WIDTH}px; height: ${computeTargetHeight()}px;` : ''}"
     onmouseenter={() => {
+      isHovering = true;
       if (inBrowserPreview && appearance.hoverFadeEnabled && !isModalOpen) {
         hoverFaded = true;
       }
     }}
     onmouseleave={() => {
+      isHovering = false;
       if (inBrowserPreview) {
         hoverFaded = false;
       }
@@ -399,9 +413,11 @@
         </div>
       {:else}
         <HeroWeather
+          location={bundle.location}
           current={bundle.current}
           aqi={bundle.aqi}
           showExtraMetrics={weather.showExtraMetrics}
+          visibleMetrics={weather.visibleMetrics ?? DEFAULT_VISIBLE_WEATHER_METRICS}
           onOpenAqiUrl={(u) => void openExternalUrl(u)}
           onAqiExpandToggle={() => void syncWindowSize()}
         />
@@ -453,7 +469,7 @@
 
             <button
               type="button"
-              class="collapse-forecast-btn"
+              class="collapse-forecast-btn hover-reveal-controls"
               data-hover-keep="true"
               onclick={toggleForecast}
               title="收合下方預報區塊"
@@ -497,7 +513,7 @@
         {#if bundle && !showForecast}
           <button
             type="button"
-            class="expand-forecast-btn"
+            class="expand-forecast-btn hover-reveal-controls"
             data-hover-keep="true"
             onclick={toggleForecast}
             title="展開逐時 / 7日預報"

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { handleDragRegionMouseDown } from '../../controllers/ipc';
   import {
     CLOCK_FONT_OPTIONS,
     CLOCK_FORMAT_PRESETS,
@@ -137,7 +138,12 @@
 
 <div class="sheet-backdrop" role="dialog" aria-modal="true" aria-label="桌面時鐘設定">
   <div class="sheet-card">
-    <div class="sheet-header">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="sheet-header"
+      data-tauri-drag-region
+      onmousedown={handleDragRegionMouseDown}
+    >
       <span class="t-title">桌面時鐘設定</span>
       <button type="button" class="done-btn" onclick={onClose}>完成</button>
     </div>
@@ -313,6 +319,21 @@
       {#if isAnalog}
         <div class="group-label">實體時鐘細節</div>
         <div class="settings-group card-surface">
+          <label class="switch-row">
+            <div class="row-copy">
+              <span class="row-title">隱藏後方方形底框（僅顯示圓形毛玻璃）</span>
+              <span class="row-sub">開啟時僅保留圓形錶面與毛玻璃背景，移除外層方形框架</span>
+            </div>
+            <span class="ios-switch" class:on={clockConfig.hideAnalogFrame}>
+              <input
+                type="checkbox"
+                checked={clockConfig.hideAnalogFrame}
+                onchange={(e) => onUpdateClock({ hideAnalogFrame: e.currentTarget.checked })}
+              />
+              <span class="thumb"></span>
+            </span>
+          </label>
+
           <div class="seg-setting-row">
             <div class="row-copy">
               <span class="row-title">錶面數字刻度</span>
@@ -395,15 +416,30 @@
         <div class="group-label">電子鐘顯示</div>
         <div class="settings-group card-surface">
           <div class="color-row">
-            <span class="row-title">LED 發光色</span>
+            <div class="row-copy">
+              <span class="row-title">LED 發光色</span>
+              <span class="row-sub">
+                {clockConfig.useCustomElectronicColor ? '已自訂發光色' : '目前自動跟隨主題主色'}
+              </span>
+            </div>
             <div class="swatches">
+              <button
+                type="button"
+                class="seg-pill follow-pill"
+                class:active={!clockConfig.useCustomElectronicColor}
+                onclick={() => onUpdateClock({ useCustomElectronicColor: false })}
+                title="跟隨目前主題與配色盤的主色"
+              >
+                跟隨主色
+              </button>
               {#each LED_PRESETS as col}
                 <button
                   type="button"
                   class="color-dot"
-                  class:active={clockConfig.electronicColor.toLowerCase() === col}
+                  class:active={clockConfig.useCustomElectronicColor && clockConfig.electronicColor.toLowerCase() === col}
                   style:background={col}
-                  onclick={() => onUpdateClock({ electronicColor: col })}
+                  onclick={() =>
+                    onUpdateClock({ useCustomElectronicColor: true, electronicColor: col })}
                   aria-label="選擇發光色 {col}"
                 ></button>
               {/each}
@@ -411,7 +447,11 @@
                 type="color"
                 class="color-picker"
                 value={clockConfig.electronicColor}
-                oninput={(e) => onUpdateClock({ electronicColor: e.currentTarget.value })}
+                oninput={(e) =>
+                  onUpdateClock({
+                    useCustomElectronicColor: true,
+                    electronicColor: e.currentTarget.value,
+                  })}
                 title="自訂發光色"
               />
             </div>
@@ -785,6 +825,11 @@
     align-items: center;
     justify-content: space-between;
     padding-bottom: 2px;
+    cursor: grab;
+  }
+
+  .sheet-header:active {
+    cursor: grabbing;
   }
 
   .done-btn {
@@ -1117,6 +1162,15 @@
   .seg-pill.active {
     background: var(--accent-primary);
     color: var(--accent-contrast);
+  }
+
+  .follow-pill {
+    border: 1px solid var(--border-inner);
+    background: var(--surface-pill);
+  }
+
+  .follow-pill.active {
+    border-color: transparent;
   }
 
   .slider-row {

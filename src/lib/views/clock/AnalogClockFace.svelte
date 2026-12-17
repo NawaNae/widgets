@@ -13,9 +13,11 @@
     numerals: 'arabic' | 'roman' | 'minimal';
     theme: ThemeId;
     backdropMode: BackdropMode;
+    accentPrimary?: string | null;
     glowColor: string;
     glowStrength: number;
     customTextColor?: string | null;
+    framelessGlass?: boolean;
   }
 
   let {
@@ -29,9 +31,11 @@
     numerals,
     theme,
     backdropMode,
+    accentPrimary = null,
     glowColor,
     glowStrength,
     customTextColor = null,
+    framelessGlass = false,
   }: Props = $props();
 
   const isLight = $derived(theme === 'minimal-light' && backdropMode !== 'transparent-glow');
@@ -84,19 +88,26 @@
         : '#f4f7fc',
   );
   const dialSecondary = $derived(isLight ? 'rgba(20, 24, 32, 0.56)' : 'rgba(226, 236, 250, 0.62)');
+  const primaryAccentCss = $derived(
+    backdropMode === 'transparent-glow' && !accentPrimary ? glowColor : 'var(--accent-primary)',
+  );
+  const effectiveGlowHex = $derived(accentPrimary || glowColor || '#60cdff');
   const accentHand = $derived(
     isGlass
-      ? glowColor || '#60cdff'
-      : theme === 'win7-aero'
-        ? '#58c4ff'
-        : '#ef4444',
+      ? primaryAccentCss
+      : accentPrimary
+        ? accentPrimary
+        : theme === 'win7-aero'
+          ? '#58c4ff'
+          : '#ef4444',
   );
 </script>
 
 <div
   class="analog-stage"
   class:glass-mode={isGlass}
-  style="--clock-glow: {glowColor}; --clock-glow-str: {glowStrength};"
+  class:frameless={framelessGlass}
+  style="--clock-glow: {effectiveGlowHex}; --clock-glow-str: {glowStrength};"
 >
   <svg
     class="clock-svg"
@@ -179,13 +190,26 @@
         <feDropShadow dx="1.4" dy="2.6" stdDeviation="2.1" flood-color="rgba(0,0,0,0.48)" />
       </filter>
 
+      <!-- Subtle frosted glass micro-grain texture for circular frameless glass dial -->
+      <filter id="frostGrain" x="0%" y="0%" width="100%" height="100%">
+        <feTurbulence type="fractalNoise" baseFrequency="0.72" numOctaves="2" stitchTiles="stitch" result="noise" />
+        <feColorMatrix type="saturate" values="0" in="noise" result="grayNoise" />
+        <feComponentTransfer in="grayNoise" result="softNoise">
+          <feFuncA type="linear" slope="0.065" />
+        </feComponentTransfer>
+      </filter>
+
+      <clipPath id="glassCircleClip">
+        <circle cx="110" cy="110" r="100" />
+      </clipPath>
+
       <!-- Luminous glow for glass clock hands -->
       <filter id="lumeGlow" x="-40%" y="-40%" width="180%" height="180%">
         <feDropShadow
           dx="0"
           dy="0"
           stdDeviation={Math.max(1.5, 4 * glowStrength)}
-          flood-color={glowColor}
+          flood-color={effectiveGlowHex}
           flood-opacity="0.72"
         />
       </filter>
@@ -195,7 +219,7 @@
       <!-- === REALISTIC HOROLOGICAL PHYSICAL CLOCK === -->
       <!-- Outer case shadow & brushed metal bezel -->
       <circle cx="110" cy="110" r="103" fill="url(#metalBezel)" />
-      <circle cx="110" cy="110" r="102.5" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="0.9" />
+      <circle cx="110" cy="110" r="102.5" fill="none" stroke="rgba(255,255,255,0.24)" stroke-width="0.9" />
       <circle cx="110" cy="110" r="95.5" fill="url(#innerChamfer)" />
       <!-- Recessed sunburst dial -->
       <circle cx="110" cy="110" r="93" fill="url(#realisticDial)" />
@@ -204,11 +228,25 @@
       <circle cx="110" cy="110" r="56" fill="none" stroke={dialSecondary} stroke-opacity="0.1" stroke-width="0.6" />
     {:else}
       <!-- === SAPPHIRE GLASS + PHYSICAL ANALOG CLOCK === -->
+      {#if framelessGlass}
+        <!-- Circular frosted-glass tinted base aligned cleanly with user's glass opacity & tint -->
+        <circle cx="110" cy="110" r="100" fill="var(--surface-shell)" />
+        <rect
+          x="10"
+          y="10"
+          width="200"
+          height="200"
+          clip-path="url(#glassCircleClip)"
+          filter="url(#frostGrain)"
+          pointer-events="none"
+        />
+      {/if}
       <circle
         cx="110"
         cy="110"
         r="100"
         fill="url(#glassDial)"
+        fill-opacity={framelessGlass ? '0.62' : '1'}
         stroke="url(#glassRim)"
         stroke-width="2"
       />
@@ -218,7 +256,7 @@
         cy="110"
         r="93.5"
         fill="none"
-        stroke="rgba(255,255,255,0.16)"
+        stroke="rgba(255,255,255,0.18)"
         stroke-width="0.9"
       />
       <!-- Subtle luminous ambient ring -->
@@ -227,7 +265,7 @@
         cy="110"
         r="97"
         fill="none"
-        stroke={glowColor}
+        stroke={primaryAccentCss}
         stroke-opacity={Math.min(0.45, 0.25 * glowStrength)}
         stroke-width="1.2"
       />
@@ -242,7 +280,7 @@
             y1={isGlass ? 20 : 21}
             x2="110"
             y2={t.isQuarter ? (isGlass ? 32 : 33) : (isGlass ? 28.5 : 30)}
-            stroke={t.isQuarter && isGlass ? glowColor : dialPrimary}
+            stroke={t.isQuarter && isGlass ? primaryAccentCss : dialPrimary}
             stroke-width={t.isQuarter ? (isGlass ? 2.6 : 2.8) : 1.7}
             stroke-linecap="round"
             opacity={t.isQuarter ? 0.96 : 0.85}
@@ -315,7 +353,7 @@
         <text
           x="18"
           y="8.4"
-          fill={isGlass ? glowColor : dialPrimary}
+          fill={isGlass ? primaryAccentCss : dialPrimary}
           font-size={amPmStyle === 'zh' ? '8.4' : '8.8'}
           font-weight="700"
           letter-spacing={amPmStyle === 'zh' ? '0.6' : '0.9'}
@@ -402,11 +440,11 @@
       {#if !isGlass}
         <!-- Faceted Dauphine hour hand -->
         <polygon points="110,55 114.6,112 110,121 105.4,112" fill={dialPrimary} />
-        <line x1="110" y1="64" x2="110" y2="96" stroke={isLight ? '#ffffff' : '#60cdff'} stroke-width="1.3" stroke-linecap="round" opacity="0.7" />
+        <line x1="110" y1="64" x2="110" y2="96" stroke={isLight ? '#ffffff' : primaryAccentCss} stroke-width="1.3" stroke-linecap="round" opacity="0.7" />
       {:else}
         <!-- Modern luminous baton hour hand -->
         <rect x="107.2" y="57" width="5.6" height="58" rx="2.8" fill={dialPrimary} />
-        <rect x="109" y="63" width="2" height="28" rx="1" fill={glowColor} opacity="0.85" />
+        <rect x="109" y="63" width="2" height="28" rx="1" fill={primaryAccentCss} opacity="0.88" />
       {/if}
     </g>
 
@@ -414,10 +452,10 @@
     <g transform="rotate({minDeg} 110 110)" filter="url(#handShadow)">
       {#if !isGlass}
         <polygon points="110,33 113.4,113 110,124 106.6,113" fill={dialPrimary} />
-        <line x1="110" y1="43" x2="110" y2="96" stroke={isLight ? '#ffffff' : '#60cdff'} stroke-width="1.1" stroke-linecap="round" opacity="0.72" />
+        <line x1="110" y1="43" x2="110" y2="96" stroke={isLight ? '#ffffff' : primaryAccentCss} stroke-width="1.1" stroke-linecap="round" opacity="0.72" />
       {:else}
         <rect x="108" y="34" width="4" height="82" rx="2" fill={dialPrimary} />
-        <rect x="109.2" y="40" width="1.6" height="44" rx="0.8" fill={glowColor} opacity="0.75" />
+        <rect x="109.2" y="40" width="1.6" height="44" rx="0.8" fill={primaryAccentCss} opacity="0.78" />
       {/if}
     </g>
 
@@ -465,6 +503,7 @@
 
 <style>
   .analog-stage {
+    position: relative;
     width: 100%;
     height: 100%;
     display: flex;
@@ -474,16 +513,18 @@
   }
 
   .clock-svg {
+    position: relative;
+    z-index: 1;
     width: 100%;
     height: 100%;
     max-width: 100%;
     max-height: 100%;
     overflow: visible;
-    filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.32));
+    filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.36));
   }
 
   .glass-mode .clock-svg {
-    filter: drop-shadow(0 0 calc(14px * var(--clock-glow-str)) color-mix(in srgb, var(--clock-glow) 34%, transparent))
-      drop-shadow(0 6px 16px rgba(0, 0, 0, 0.28));
+    filter: drop-shadow(0 0 calc(12px * var(--clock-glow-str)) color-mix(in srgb, var(--clock-glow) 28%, transparent))
+      drop-shadow(0 6px 16px rgba(0, 0, 0, 0.32));
   }
 </style>

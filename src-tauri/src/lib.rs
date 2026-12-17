@@ -4,6 +4,7 @@ pub mod services;
 pub mod widgets;
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::{Duration, Instant};
 
@@ -19,8 +20,9 @@ use crate::controllers::calendar_controller::{
     get_cached_calendar_events, get_taiwan_calendar_year, sync_calendar_subscriptions,
 };
 use crate::controllers::settings_controller::{
-    apply_window_appearance, get_suite_config, resolve_for_widget, save_calendar_config,
-    save_clock_config, save_global_settings, save_weather_config, set_clock_click_through,
+    apply_window_appearance, clock_config_wants_circular, effective_circular_mask,
+    get_suite_config, resolve_for_widget, save_calendar_config, save_clock_config,
+    save_global_settings, save_weather_config, set_clock_click_through,
     set_hover_interactive_rects, set_widget_always_on_top, toggle_clock_click_through_from_tray,
 };
 use crate::controllers::update_controller::{
@@ -82,6 +84,7 @@ fn spawn_hover_fade_poller(app: AppHandle) {
                 let entry = tracked.entry(label.clone()).or_default();
                 let visible = win.is_visible().unwrap_or(false);
                 let resolved = resolve_for_widget(&cfg_snapshot, &label);
+                let circular = effective_circular_mask(&app, &cfg_snapshot, &label);
                 let full_click_through = label == "widget-clock" && cfg_snapshot.clock.click_through;
                 let zone = zones_snapshot.get(&label);
                 let paused = zone.map(|z| z.paused).unwrap_or(false);
@@ -93,7 +96,7 @@ fn spawn_hover_fade_poller(app: AppHandle) {
                     }
                     if entry.acrylic_suppressed {
                         entry.acrylic_suppressed = false;
-                        set_hover_acrylic_suppressed(&win, &resolved, false);
+                        set_hover_acrylic_suppressed(&win, &resolved, false, circular);
                     }
                     if entry.ignoring {
                         entry.ignoring = false;
@@ -117,7 +120,7 @@ fn spawn_hover_fade_poller(app: AppHandle) {
                     let over_interactive = zone
                         .map(|z| {
                             z.rects.iter().any(|r| {
-                                let pad = 3.0;
+                                let pad = 4.0;
                                 sample.logical_x >= r.x - pad
                                     && sample.logical_x <= r.x + r.w + pad
                                     && sample.logical_y >= r.y - pad
@@ -137,7 +140,7 @@ fn spawn_hover_fade_poller(app: AppHandle) {
                 let want_suppress_acrylic = next_hovered;
                 if want_suppress_acrylic != entry.acrylic_suppressed {
                     entry.acrylic_suppressed = want_suppress_acrylic;
-                    set_hover_acrylic_suppressed(&win, &resolved, want_suppress_acrylic);
+                    set_hover_acrylic_suppressed(&win, &resolved, want_suppress_acrylic, circular);
                 }
 
                 if next_ignoring != entry.ignoring {
@@ -192,6 +195,7 @@ pub fn run() {
         .expect("Failed to initialize HTTP client");
 
     let initial_config = load_suite_config();
+    let init_clock_circular = clock_config_wants_circular(&initial_config);
     let state = AppState {
         http: http.clone(),
         cwa: CwaClient::new(http.clone()),
@@ -200,6 +204,7 @@ pub fn run() {
         ics: IcsClient::new(http),
         config: Arc::new(RwLock::new(initial_config.clone())),
         hover_zones: Arc::new(StdRwLock::new(HashMap::new())),
+        clock_circular_mask: Arc::new(AtomicBool::new(init_clock_circular)),
         latest_update: Arc::new(RwLock::new(None)),
         active_alert: Arc::new(RwLock::new(None)),
     };
@@ -215,7 +220,7 @@ pub fn run() {
             // Configure main weather widget window initial appearance & taskbar policy
             if let Some(win) = app.get_webview_window("main") {
                 let resolved = resolve_for_widget(&initial_config, "weather");
-                let _ = apply_window_effects(&win, &resolved, true);
+                let _ = apply_window_effects(&win, &resolved, true, false);
 
                 if !initial_config.open_widgets.is_empty()
                     && !initial_config.open_widgets.iter().any(|w| w == "weather")

@@ -68,9 +68,9 @@ body {
   --status-unhealthy: #f87171;
   --status-purple: #c084fc;
 
-  --calendar-holiday: #ff6b6b;
-  --calendar-holiday-soft: rgba(255, 107, 107, 0.16);
-  --calendar-holiday-border: rgba(255, 107, 107, 0.34);
+  --calendar-holiday: var(--accent-secondary);
+  --calendar-holiday-soft: color-mix(in srgb, var(--accent-secondary) 16%, transparent);
+  --calendar-holiday-border: color-mix(in srgb, var(--accent-secondary) 34%, transparent);
   --calendar-makeup: #fbbf24;
   --calendar-makeup-soft: rgba(251, 191, 36, 0.16);
 
@@ -247,9 +247,6 @@ body {
   --status-sensitive: #c2410c;
   --status-unhealthy: #dc2626;
 
-  --calendar-holiday: #dc2626;
-  --calendar-holiday-soft: rgba(220, 38, 38, 0.1);
-  --calendar-holiday-border: rgba(220, 38, 38, 0.28);
   --calendar-makeup: #b45309;
   --calendar-makeup-soft: rgba(180, 83, 9, 0.12);
 
@@ -341,7 +338,6 @@ body {
   --accent-primary: var(--glow-color);
   --accent-contrast: #0b1220;
   --accent-soft: color-mix(in srgb, var(--glow-color) 20%, transparent);
-  --calendar-holiday: #ff7b7b;
 }
 
 .widget-root.backdrop-transparent-glow .widget-shell {
@@ -364,6 +360,24 @@ body {
 }
 
 /* ============================================================================
+ * Unified Hover-Reveal Controls (shared across Weather / Calendar / Clock)
+ * Action buttons stay cleanly tucked away when idle and fade in smoothly on hover
+ * or whenever Win32 hover-fade detects the cursor inside the window.
+ * ============================================================================ */
+.hover-reveal-controls {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 170ms ease, transform 170ms ease;
+}
+
+.widget-shell.controls-visible .hover-reveal-controls,
+.widget-shell:hover .hover-reveal-controls,
+.widget-shell:focus-within .hover-reveal-controls {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* ============================================================================
  * Hover-Fade Selective Click-Through Mode
  * Fades shell surface & non-button layers to `--hover-fade-opacity` while keeping
  * `[data-hover-keep]` buttons and the dedicated drag button crisp at opacity 1.
@@ -376,7 +390,7 @@ body {
   transition: opacity 180ms ease;
 }
 
-.widget-shell.hover-faded {
+.widget-shell.hover-faded:not(.circular-frameless) {
   background: rgba(var(--glass-bg-rgb), calc(var(--glass-opacity) * var(--hover-fade-opacity))) !important;
   border-color: color-mix(in srgb, var(--border-outer) calc(var(--hover-fade-opacity) * 100%), transparent) !important;
   box-shadow: none !important;

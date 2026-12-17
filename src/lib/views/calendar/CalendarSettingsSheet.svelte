@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { handleDragRegionMouseDown } from '../../controllers/ipc';
   import type {
     CalendarProviderId,
     CalendarSubscription,
@@ -175,7 +176,12 @@
 
 <div class="sheet-backdrop" role="dialog" aria-modal="true" aria-label="臺灣行事曆設定">
   <div class="sheet-card">
-    <div class="sheet-header" data-tauri-drag-region="deep">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="sheet-header"
+      data-tauri-drag-region
+      onmousedown={handleDragRegionMouseDown}
+    >
       <span class="t-title">臺灣行事曆設定</span>
       <button type="button" class="done-btn" onclick={onClose}>完成</button>
     </div>

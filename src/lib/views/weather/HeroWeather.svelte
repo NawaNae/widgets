@@ -1,17 +1,36 @@
 <script lang="ts">
-  import type { AqiInfo, CurrentWeather } from '../../models/weather';
+  import {
+    DEFAULT_VISIBLE_WEATHER_METRICS,
+    type WeatherMetricId,
+  } from '../../models/settings';
+  import {
+    computeSunTimes,
+    type AqiInfo,
+    type CurrentWeather,
+    type TownshipInfo,
+  } from '../../models/weather';
   import { getAqiColor, getWeatherSvg } from '../../weatherIcons';
   import WindArrow from '../shared/WindArrow.svelte';
 
   interface Props {
+    location: TownshipInfo;
     current: CurrentWeather;
     aqi: AqiInfo | null;
     showExtraMetrics: boolean;
+    visibleMetrics?: WeatherMetricId[];
     onOpenAqiUrl: (url: string) => void;
     onAqiExpandToggle?: () => void;
   }
 
-  let { current, aqi, showExtraMetrics, onOpenAqiUrl, onAqiExpandToggle }: Props = $props();
+  let {
+    location,
+    current,
+    aqi,
+    showExtraMetrics,
+    visibleMetrics = DEFAULT_VISIBLE_WEATHER_METRICS,
+    onOpenAqiUrl,
+    onAqiExpandToggle,
+  }: Props = $props();
 
   let aqiExpanded = $state(false);
 
@@ -27,6 +46,18 @@
 
   const displayTemp = $derived(Math.round(current.temp));
   const displayFeels = $derived(Math.round(current.feelsLike));
+  const sunTimes = $derived(computeSunTimes(location.lat, location.lon));
+
+  const activeMetrics = $derived(
+    visibleMetrics && visibleMetrics.length > 0 ? visibleMetrics : [],
+  );
+
+  const gridCols = $derived(() => {
+    const n = activeMetrics.length;
+    if (n <= 4) return Math.max(1, n);
+    if (n <= 6) return 3;
+    return 4;
+  });
 
   const windTooltip = $derived(() => {
     const base = `${current.windDirection} ${current.windSpeed} m/s (${current.beaufort})`;
@@ -54,12 +85,9 @@
     <div class="hero-right">
       <div class="hero-right-info hover-fade-layer">
         <div class="cond-row">
-          <span class="cond-text">{current.weather}</span>
-          {#if current.isLiveObs}
-            <span class="live-tag" title="即時觀測測站：{current.obsStation} ({current.obsTime})">
-              <span class="live-dot"></span>即時
-            </span>
-          {/if}
+          <span class="cond-text" title={current.obsStation ? `觀測測站：${current.obsStation}` : undefined}>
+            {current.weather}
+          </span>
         </div>
         <div class="hl-row t-sub t-num">
           <span>最高 {Math.round(current.highTemp)}°</span>
@@ -114,45 +142,75 @@
     </div>
   {/if}
 
-  {#if showExtraMetrics}
-    <div class="metrics-grid hover-fade-layer">
-      <div class="metric-cell card-surface">
-        <span class="m-label">降雨</span>
-        <span class="m-val t-num" style:color={current.rainProb >= 40 ? 'var(--status-rain)' : 'var(--text-primary)'}>
-          {current.rainProb}%
-        </span>
-      </div>
-
-      <div class="metric-cell card-surface">
-        <span class="m-label">濕度</span>
-        <span class="m-val t-num">{current.humidity}%</span>
-      </div>
-
-      <div class="metric-cell card-surface wind-cell" title={windTooltip()}>
-        <span class="m-label wind-label">
-          <WindArrow
-            deg={current.windDirectionDeg}
-            directionLabel={current.windDirection}
-            size={11}
-          />
-          <span>風力</span>
-        </span>
-        <span class="m-val t-num">{current.beaufort}</span>
-        {#if current.windGustBeaufort}
-          <span class="m-gust t-num">陣 {current.windGustBeaufort}</span>
-        {/if}
-      </div>
-
-      <div class="metric-cell card-surface" title={current.uvLevel ?? '紫外線指數'}>
-        <span class="m-label">紫外線</span>
-        <span class="m-val t-num">
-          {#if current.uvIndex !== null}
-            {current.uvIndex} <small>{current.uvLevel?.replace('量級', '') ?? ''}</small>
-          {:else}
-            —
+  {#if showExtraMetrics && activeMetrics.length > 0}
+    <div
+      class="metrics-strip card-surface hover-fade-layer"
+      style="--metric-cols: {gridCols()};"
+      class:multi-row={activeMetrics.length > 4}
+    >
+      {#each activeMetrics as id, idx (id)}
+        {@const cols = gridCols()}
+        {@const hasLeftDivider = idx % cols !== 0}
+        {@const hasTopDivider = idx >= cols}
+        <div
+          class="metric-item"
+          class:div-left={hasLeftDivider}
+          class:div-top={hasTopDivider}
+          title={id === 'wind'
+            ? windTooltip()
+            : id === 'uv'
+              ? (current.uvLevel ?? '紫外線指數')
+              : id === 'sunrise' || id === 'sunset'
+                ? `今日日出 ${sunTimes.sunrise} · 日落 ${sunTimes.sunset}`
+                : undefined}
+        >
+          {#if id === 'rain'}
+            <span class="m-label">降雨</span>
+            <span
+              class="m-val t-num"
+              style:color={current.rainProb >= 40 ? 'var(--status-rain)' : 'var(--text-primary)'}
+            >
+              {current.rainProb}%
+            </span>
+          {:else if id === 'humidity'}
+            <span class="m-label">濕度</span>
+            <span class="m-val t-num">{current.humidity}%</span>
+          {:else if id === 'wind'}
+            <span class="m-label wind-label">
+              <WindArrow
+                deg={current.windDirectionDeg}
+                directionLabel={current.windDirection}
+                size={10}
+              />
+              <span>風力</span>
+            </span>
+            <span class="m-val wind-val t-num">
+              <span>{current.beaufort}</span>
+              {#if current.windGustBeaufort}
+                <span class="m-gust">陣{current.windGustBeaufort.replace('級', '')}</span>
+              {/if}
+            </span>
+          {:else if id === 'uv'}
+            <span class="m-label">紫外線</span>
+            <span class="m-val t-num">
+              {#if current.uvIndex !== null}
+                {current.uvIndex} <small>{current.uvLevel?.replace('量級', '') ?? ''}</small>
+              {:else}
+                —
+              {/if}
+            </span>
+          {:else if id === 'sunrise'}
+            <span class="m-label">日出</span>
+            <span class="m-val t-num">{sunTimes.sunrise}</span>
+          {:else if id === 'sunset'}
+            <span class="m-label">日落</span>
+            <span class="m-val t-num">{sunTimes.sunset}</span>
+          {:else if id === 'feelsLike'}
+            <span class="m-label">體感</span>
+            <span class="m-val t-num">{displayFeels}°</span>
           {/if}
-        </span>
-      </div>
+        </div>
+      {/each}
     </div>
   {/if}
 </section>
@@ -162,7 +220,7 @@
     padding: 2px 14px 6px;
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 6px;
   }
 
   .hero-main {
@@ -231,27 +289,7 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 142px;
-  }
-
-  .live-tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: var(--fs-micro);
-    font-weight: 600;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: var(--accent-secondary-soft);
-    color: var(--accent-secondary);
-    border: 1px solid color-mix(in srgb, var(--accent-secondary) 32%, transparent);
-  }
-
-  .live-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--accent-secondary);
+    max-width: 176px;
   }
 
   .hl-row {
@@ -379,53 +417,80 @@
     text-decoration: underline;
   }
 
-  .metrics-grid {
+  /* ── Unified Sleek Divided Metrics Strip ── */
+  .metrics-strip {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 6px;
+    grid-template-columns: repeat(var(--metric-cols), minmax(0, 1fr));
+    padding: 4px 2px;
+    overflow: hidden;
   }
 
-  .metric-cell {
+  .metric-item {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 5px 4px;
-    gap: 1.5px;
+    padding: 2px 4px;
+    gap: 1px;
+    min-width: 0;
+  }
+
+  .metric-item.div-left::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 22%;
+    bottom: 22%;
+    width: 1px;
+    background: var(--border-inner);
+  }
+
+  .metric-item.div-top {
+    border-top: 1px solid var(--border-inner);
+    padding-top: 5px;
+    margin-top: 2px;
   }
 
   .m-label {
-    font-size: var(--fs-micro);
+    font-size: calc(0.6rem * var(--font-scale));
     color: var(--text-muted);
     letter-spacing: 0.02em;
+    line-height: 1.15;
   }
 
   .wind-label {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: 2.5px;
   }
 
   .m-val {
-    font-size: var(--fs-sub);
+    font-size: var(--fs-caption);
     font-weight: 650;
     color: var(--text-primary);
     white-space: nowrap;
-    line-height: 1.2;
+    line-height: 1.25;
+  }
+
+  .wind-val {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
   }
 
   .m-val small {
-    font-size: 0.78em;
+    font-size: 0.8em;
     font-weight: 500;
     color: var(--text-secondary);
   }
 
   .m-gust {
-    font-size: calc(0.58rem * var(--font-scale));
+    font-size: calc(0.54rem * var(--font-scale));
     font-weight: 650;
     color: var(--accent-secondary);
     background: var(--accent-secondary-soft);
-    padding: 0 5px;
+    padding: 0 3.5px;
     border-radius: 999px;
     line-height: 1.3;
     white-space: nowrap;

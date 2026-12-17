@@ -254,6 +254,15 @@ pub struct InteractiveRect {
     pub h: f64,
 }
 
+pub fn default_visible_weather_metrics() -> Vec<String> {
+    vec![
+        "rain".to_string(),
+        "humidity".to_string(),
+        "wind".to_string(),
+        "uv".to_string(),
+    ]
+}
+
 /// Weather widget tool-specific configuration + independent appearance overrides.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -263,6 +272,9 @@ pub struct WeatherWidgetConfig {
     pub refresh_minutes: u32,
     pub use_live_obs: bool,
     pub show_extra_metrics: bool,
+    /// Ordered list of metric IDs to show in the compact divided metric strip:
+    /// `"rain"`, `"humidity"`, `"wind"`, `"uv"`, `"sunrise"`, `"sunset"`, `"feelsLike"`.
+    pub visible_metrics: Vec<String>,
     pub show_forecast: bool,
     pub show_hourly_chart: bool,
     pub moenv_api_key: String,
@@ -278,6 +290,7 @@ impl Default for WeatherWidgetConfig {
             refresh_minutes: 15,
             use_live_obs: true,
             show_extra_metrics: true,
+            visible_metrics: default_visible_weather_metrics(),
             show_forecast: true,
             show_hourly_chart: false,
             moenv_api_key: String::new(),
@@ -410,6 +423,10 @@ pub struct ClockWidgetConfig {
     pub show_date: bool,
     pub smooth_sweep: bool,
     pub dial_numerals: String,
+    /// Hide the rectangular outer card behind circular analog clocks (keeps circular frosted glass).
+    pub hide_analog_frame: bool,
+    /// When false (default), 7-segment LED color automatically follows the active theme primary accent.
+    pub use_custom_electronic_color: bool,
     pub electronic_color: String,
     pub font_family: String,
     pub font_size: f64,
@@ -447,6 +464,8 @@ impl Default for ClockWidgetConfig {
             show_date: true,
             smooth_sweep: true,
             dial_numerals: "arabic".to_string(),
+            hide_analog_frame: true,
+            use_custom_electronic_color: false,
             electronic_color: "#38f2b8".to_string(),
             font_family: "system".to_string(),
             font_size: 48.0,
@@ -592,5 +611,16 @@ mod tests {
         assert!((resolved.hover_fade_opacity - 0.15).abs() < f64::EPSILON);
         assert!((resolved.font_scale - 1.1).abs() < f64::EPSILON);
         assert!((resolved.glass_opacity - 0.78).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn v04_new_fields_default_cleanly_on_legacy_json() {
+        let cfg: SuiteConfig = serde_json::from_str(r#"{"schemaVersion":4}"#).expect("valid json");
+        assert_eq!(
+            cfg.weather.visible_metrics,
+            vec!["rain", "humidity", "wind", "uv"]
+        );
+        assert!(cfg.clock.hide_analog_frame);
+        assert!(!cfg.clock.use_custom_electronic_color);
     }
 }

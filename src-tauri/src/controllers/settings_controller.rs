@@ -1,11 +1,13 @@
+use std::sync::atomic::Ordering;
+
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::controllers::window_controller::sync_tray_menu_state;
 use crate::controllers::{AppState, HoverZoneState};
 use crate::models::{
-    AppearanceOverrides, CalendarWidgetConfig, ClockWidgetConfig, GlobalSettings, InteractiveRect,
-    ResolvedAppearance, SuiteConfig, WeatherWidgetConfig, WindowEffectState,
+    AppearanceOverrides, CalendarWidgetConfig, ClockStyle, ClockWidgetConfig, GlobalSettings,
+    InteractiveRect, ResolvedAppearance, SuiteConfig, WeatherWidgetConfig, WindowEffectState,
 };
 use crate::services::config_store::persist_suite_config;
 use crate::services::window_effects::{apply_click_through, apply_window_effects};
@@ -44,11 +46,31 @@ pub fn resolve_for_widget(cfg: &SuiteConfig, widget_id: &str) -> ResolvedAppeara
     }
 }
 
+pub fn clock_config_wants_circular(cfg: &SuiteConfig) -> bool {
+    cfg.clock.hide_analog_frame
+        && matches!(
+            cfg.clock.style,
+            ClockStyle::AnalogRealistic | ClockStyle::AnalogGlass
+        )
+}
+
+pub fn effective_circular_mask(app: &AppHandle, cfg: &SuiteConfig, label: &str) -> bool {
+    if label != "clock" && label != "widget-clock" {
+        return false;
+    }
+    let allowed = app
+        .try_state::<AppState>()
+        .map(|st| st.clock_circular_mask.load(Ordering::Relaxed))
+        .unwrap_or(true);
+    allowed && clock_config_wants_circular(cfg)
+}
+
 pub fn sync_all_windows_effects(app: &AppHandle, cfg: &SuiteConfig) {
     for (label, win) in app.webview_windows() {
         let is_widget = label != "settings-center" && label != "alert-popup";
         let resolved = resolve_for_widget(cfg, &label);
-        let _ = apply_window_effects(&win, &resolved, is_widget);
+        let circular = effective_circular_mask(app, cfg, &label);
+        let _ = apply_window_effects(&win, &resolved, is_widget, circular);
         if label == "alert-popup" {
             let _ = win.set_always_on_top(true);
             let _ = apply_click_through(&win, false);
@@ -106,10 +128,12 @@ pub async fn save_global_settings(
 
     let label = window.label().to_string();
     let resolved = resolve_for_widget(&updated, &label);
+    let circular = effective_circular_mask(&app, &updated, &label);
     Ok(apply_window_effects(
         &window,
         &resolved,
         label != "settings-center",
+        circular,
     ))
 }
 
@@ -128,7 +152,7 @@ pub async fn save_weather_config(
     };
 
     let resolved = resolve_for_widget(&updated, "weather");
-    let effect_state = apply_window_effects(&window, &resolved, true);
+    let effect_state = apply_window_effects(&window, &resolved, true, false);
     let _ = app.emit(SETTINGS_UPDATED_EVENT, &updated);
     Ok(effect_state)
 }
@@ -148,7 +172,7 @@ pub async fn save_calendar_config(
     };
 
     let resolved = resolve_for_widget(&updated, "calendar");
-    let effect_state = apply_window_effects(&window, &resolved, true);
+    let effect_state = apply_window_effects(&window, &resolved, true, false);
     let _ = app.emit(SETTINGS_UPDATED_EVENT, &updated);
     Ok(effect_state)
 }
@@ -169,7 +193,8 @@ pub async fn save_clock_config(
     };
 
     let resolved = resolve_for_widget(&updated, "clock");
-    let effect_state = apply_window_effects(&window, &resolved, true);
+    let circular = effective_circular_mask(&app, &updated, "clock");
+    let effect_state = apply_window_effects(&window, &resolved, true, circular);
     if let Some(clock_win) = app.get_webview_window("widget-clock") {
         let _ = apply_click_through(&clock_win, click_through);
     }
@@ -220,18 +245,25 @@ pub fn toggle_clock_click_through_from_tray(app: &AppHandle) {
 #[tauri::command]
 pub async fn apply_window_appearance(
     widget_id: String,
+    circular_mask: Option<bool>,
+    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<WindowEffectState, String> {
     let cfg = state.config.read().await.clone();
     let resolved = resolve_for_widget(&cfg, &widget_id);
     if widget_id == "clock" || widget_id == "widget-clock" {
+        if let Some(mask) = circular_mask {
+            state.clock_circular_mask.store(mask, Ordering::Relaxed);
+        }
         let _ = apply_click_through(&window, cfg.clock.click_through);
     }
+    let circular = effective_circular_mask(&app, &cfg, &widget_id);
     Ok(apply_window_effects(
         &window,
         &resolved,
         widget_id != "settings-center" && widget_id != "alert-popup",
+        circular,
     ))
 }
 

@@ -109,3 +109,60 @@ export interface DetectedLocation {
   source: string;
   note: string;
 }
+
+export interface SunTimes {
+  sunrise: string;
+  sunset: string;
+}
+
+function formatMinutesHHMM(totalMins: number): string {
+  const wrapped = ((Math.round(totalMins) % 1440) + 1440) % 1440;
+  const hh = Math.floor(wrapped / 60);
+  const mm = wrapped % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+/**
+ * NOAA solar equation for local sunrise & sunset at given latitude/longitude (default UTC+8 Taiwan).
+ * Accurate within ~1 minute across Taiwan without any network calls.
+ */
+export function computeSunTimes(
+  lat: number,
+  lon: number,
+  date: Date = new Date(),
+  tzOffsetHours = 8,
+): SunTimes {
+  const startOfYear = new Date(date.getFullYear(), 0, 0);
+  const dayOfYear = Math.floor((date.getTime() - startOfYear.getTime()) / 86_400_000);
+  const rad = Math.PI / 180;
+  const gamma = ((2 * Math.PI) / 365) * (dayOfYear - 1);
+
+  const eqTime =
+    229.18 *
+    (0.000075 +
+      0.001868 * Math.cos(gamma) -
+      0.032077 * Math.sin(gamma) -
+      0.014615 * Math.cos(2 * gamma) -
+      0.040849 * Math.sin(2 * gamma));
+
+  const decl =
+    0.006918 -
+    0.399912 * Math.cos(gamma) +
+    0.070257 * Math.sin(gamma) -
+    0.006758 * Math.cos(2 * gamma) +
+    0.000907 * Math.sin(2 * gamma) -
+    0.002697 * Math.cos(3 * gamma) +
+    0.00148 * Math.sin(3 * gamma);
+
+  const zenith = 90.833 * rad;
+  const latRad = lat * rad;
+  const cosHa =
+    Math.cos(zenith) / (Math.cos(latRad) * Math.cos(decl)) - Math.tan(latRad) * Math.tan(decl);
+  const haDeg = Math.acos(Math.max(-1, Math.min(1, cosHa))) / rad;
+
+  const solarNoonMins = 720 - 4 * lon - eqTime + tzOffsetHours * 60;
+  return {
+    sunrise: formatMinutesHHMM(solarNoonMins - haDeg * 4),
+    sunset: formatMinutesHHMM(solarNoonMins + haDeg * 4),
+  };
+}

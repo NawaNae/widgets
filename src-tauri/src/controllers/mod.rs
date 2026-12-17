@@ -5,6 +5,7 @@ pub mod weather_controller;
 pub mod window_controller;
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock as StdRwLock};
 
 use reqwest::Client;
@@ -34,6 +35,8 @@ pub struct AppState {
     pub ics: IcsClient,
     pub config: Arc<RwLock<SuiteConfig>>,
     pub hover_zones: Arc<StdRwLock<HashMap<String, HoverZoneState>>>,
+    /// Tracks whether the desktop clock window is currently displaying its frameless circular dial.
+    pub clock_circular_mask: Arc<AtomicBool>,
     pub latest_update: Arc<RwLock<Option<UpdateCheckResult>>>,
     pub active_alert: Arc<RwLock<Option<AlarmAlertPayload>>>,
 }

@@ -353,11 +353,17 @@ export async function setClockClickThrough(enabled: boolean): Promise<void> {
   return invoke<void>('set_clock_click_through', { enabled });
 }
 
-export async function applyWindowAppearance(widgetId: string): Promise<WindowEffectState> {
+export async function applyWindowAppearance(
+  widgetId: string,
+  circularMask?: boolean,
+): Promise<WindowEffectState> {
   if (!isTauriRuntime()) {
     return { nativeCornerRadiusPx: null, supportsNativeRound: true };
   }
-  return invoke<WindowEffectState>('apply_window_appearance', { widgetId });
+  return invoke<WindowEffectState>('apply_window_appearance', {
+    widgetId,
+    circularMask: circularMask ?? null,
+  });
 }
 
 export async function setWidgetAlwaysOnTop(widgetId: string, enabled: boolean): Promise<void> {
@@ -380,7 +386,7 @@ export async function setHoverInteractiveRects(
 // ── Updater Controller IPC ───────────────────────────────────────────────────
 
 export async function getAppVersion(): Promise<string> {
-  if (!isTauriRuntime()) return '0.3.0';
+  if (!isTauriRuntime()) return '0.4.0';
   return invoke<string>('get_app_version');
 }
 
@@ -392,10 +398,10 @@ export async function getCachedUpdate(): Promise<UpdateCheckResult | null> {
 export async function checkForUpdates(): Promise<UpdateCheckResult> {
   if (!isTauriRuntime()) {
     return {
-      currentVersion: '0.3.0',
-      latestVersion: '0.3.0',
+      currentVersion: '0.4.0',
+      latestVersion: '0.4.0',
       hasUpdate: false,
-      releaseName: 'v0.3.0 (預覽模式)',
+      releaseName: 'v0.4.0 (預覽模式)',
       releaseNotes: '瀏覽器預覽模式下不執行實際 GitHub 下載。',
       publishedAt: new Date().toISOString(),
       htmlUrl: 'https://github.com/NawaNae/widgets/releases',
@@ -537,6 +543,17 @@ export async function startWindowDrag(): Promise<void> {
   } catch {
     // Ignore if drag is interrupted
   }
+}
+
+/**
+ * Reliable window drag handler for headers/sheets where Tauri's `data-tauri-drag-region`
+ * alone does not bubble through child text spans. Ignores clicks on interactive controls.
+ */
+export function handleDragRegionMouseDown(e: MouseEvent): void {
+  if (e.button !== 0) return;
+  const target = e.target as HTMLElement | null;
+  if (target?.closest('button, input, select, textarea, a, label, [role="button"]')) return;
+  void startWindowDrag();
 }
 
 export async function resizeWidgetWindow(width: number, height: number): Promise<void> {
