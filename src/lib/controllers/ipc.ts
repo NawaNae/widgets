@@ -386,7 +386,7 @@ export async function setHoverInteractiveRects(
 // ── Updater Controller IPC ───────────────────────────────────────────────────
 
 export async function getAppVersion(): Promise<string> {
-  if (!isTauriRuntime()) return '0.3.0';
+  if (!isTauriRuntime()) return '0.4.0';
   return invoke<string>('get_app_version');
 }
 
@@ -398,10 +398,10 @@ export async function getCachedUpdate(): Promise<UpdateCheckResult | null> {
 export async function checkForUpdates(): Promise<UpdateCheckResult> {
   if (!isTauriRuntime()) {
     return {
-      currentVersion: '0.3.0',
-      latestVersion: '0.3.0',
+      currentVersion: '0.4.0',
+      latestVersion: '0.4.0',
       hasUpdate: false,
-      releaseName: 'v0.3.0 (預覽模式)',
+      releaseName: 'v0.4.0 (預覽模式)',
       releaseNotes: '瀏覽器預覽模式下不執行實際 GitHub 下載。',
       publishedAt: new Date().toISOString(),
       htmlUrl: 'https://github.com/NawaNae/widgets/releases',
