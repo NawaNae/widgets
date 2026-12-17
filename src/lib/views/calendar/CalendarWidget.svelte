@@ -6,6 +6,7 @@
   } from '../../controllers/hoverFade';
   import {
     applyWindowAppearance,
+    createCoalescedSaver,
     getCachedCalendarEvents,
     getSuiteConfig,
     getTaiwanCalendarYear,
@@ -601,11 +602,30 @@
     void resizeWidgetWindow(BASE_WIDTH * scale, targetH * scale);
   }
 
+  const calendarSaver = createCoalescedSaver(
+    saveCalendarConfig,
+    (st) => {
+      effectState = st;
+    },
+    110,
+  );
+
   async function updateCalendarConfig(patch: Partial<CalendarWidgetConfig>) {
+    const prevApp = appearance;
     const next: CalendarWidgetConfig = { ...suiteConfig.calendar, ...patch };
     suiteConfig = { ...suiteConfig, calendar: next };
-    effectState = await saveCalendarConfig(next);
-    void syncWindowSize();
+    const nextApp = resolveAppearance(suiteConfig.global, next.overrides);
+    const needsResize =
+      patch.weekStartSunday !== undefined ||
+      patch.showHolidayPanel !== undefined ||
+      patch.reminders !== undefined ||
+      patch.subscriptions !== undefined ||
+      Math.abs(nextApp.widgetScale - prevApp.widgetScale) > 0.001 ||
+      Math.abs(nextApp.fontScale - prevApp.fontScale) > 0.001;
+    calendarSaver.schedule(next, patch.reminders !== undefined || patch.subscriptions !== undefined);
+    if (needsResize) {
+      void syncWindowSize();
+    }
   }
 
   async function handleTogglePin() {
@@ -689,16 +709,25 @@
 
       cleanupEvents = await listenSuiteEvents({
         onConfigUpdated: (updated) => {
-          const prevScale = appearance.widgetScale;
-          const prevFont = appearance.fontScale;
+          const prevApp = appearance;
+          if (calendarSaver.isBusy()) {
+            suiteConfig = { ...updated, calendar: suiteConfig.calendar };
+            return;
+          }
           suiteConfig = updated;
-          void applyWindowAppearance('calendar').then((st) => {
-            effectState = st;
-          });
           const nextApp = resolveAppearance(updated.global, updated.calendar.overrides);
           if (
-            Math.abs(nextApp.widgetScale - prevScale) > 0.001 ||
-            Math.abs(nextApp.fontScale - prevFont) > 0.001
+            nextApp.theme !== prevApp.theme ||
+            nextApp.backdropMode !== prevApp.backdropMode ||
+            nextApp.cornerStyle !== prevApp.cornerStyle
+          ) {
+            void applyWindowAppearance('calendar').then((st) => {
+              effectState = st;
+            });
+          }
+          if (
+            Math.abs(nextApp.widgetScale - prevApp.widgetScale) > 0.001 ||
+            Math.abs(nextApp.fontScale - prevApp.fontScale) > 0.001
           ) {
             void syncWindowSize();
           }
@@ -763,6 +792,7 @@
     })();
 
     return () => {
+      calendarSaver.cancel();
       for (const el of wheelTargets) {
         el.removeEventListener('wheel', handleCalendarWheel);
       }

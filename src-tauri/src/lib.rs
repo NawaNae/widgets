@@ -4,7 +4,7 @@ pub mod services;
 pub mod widgets;
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::{Duration, Instant};
 
@@ -14,16 +14,18 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex as TokioMutex, RwLock};
 
 use crate::controllers::calendar_controller::{
     get_cached_calendar_events, get_taiwan_calendar_year, sync_calendar_subscriptions,
 };
 use crate::controllers::settings_controller::{
     apply_window_appearance, clock_config_wants_circular, effective_circular_mask,
-    get_suite_config, resolve_for_widget, save_calendar_config, save_clock_config,
-    save_global_settings, save_weather_config, set_clock_click_through,
-    set_hover_interactive_rects, set_widget_always_on_top, toggle_clock_click_through_from_tray,
+    export_user_settings, get_config_storage_status, get_suite_config, import_user_settings,
+    open_config_folder, reset_settings_section, resolve_for_widget, restore_config_backup,
+    save_calendar_config, save_clock_config, save_global_settings, save_weather_config,
+    set_clock_click_through, set_hover_interactive_rects, set_widget_always_on_top,
+    sync_pushed_defaults_now, toggle_clock_click_through_from_tray,
 };
 use crate::controllers::update_controller::{
     check_for_updates, download_and_install_update, get_app_version, get_cached_update,
@@ -36,20 +38,22 @@ use crate::controllers::window_controller::{
     close_current_window, collect_visible_widgets, ensure_settings_center_window,
     ensure_widget_window, get_active_alert, get_visible_widgets, hide_to_tray, list_widgets,
     open_external_url, open_settings_center, open_settings_center_with_section, open_widget,
-    quit_app, record_open_widget, respond_alert, set_widget_visible, show_alert_window,
-    sync_tray_menu_state, toggle_widget, toggle_widget_window, TrayMenuState,
+    quit_app, record_open_widget, respond_alert, restore_saved_window_position,
+    schedule_window_geometry_save, set_widget_visible, show_alert_window, sync_tray_menu_state,
+    toggle_widget, toggle_widget_window, TrayMenuState,
 };
 use crate::controllers::AppState;
 use crate::models::{HoverFadeScope, ResolvedAppearance};
 use crate::services::aqi_client::AqiClient;
 use crate::services::calendar_client::CalendarClient;
-use crate::services::config_store::load_suite_config;
+use crate::services::config_store::load_config_bundle;
 use crate::services::cwa_client::CwaClient;
 use crate::services::ics_client::IcsClient;
 use crate::services::updater_service::{cleanup_previous_update_artifacts, current_app_version};
 use crate::services::window_effects::{
     apply_click_through, apply_window_effects, query_cursor_in_window, set_hover_acrylic_suppressed,
 };
+use crate::services::window_state_store::load_window_state_map;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -266,7 +270,9 @@ pub fn run() {
         .build()
         .expect("Failed to initialize HTTP client");
 
-    let initial_config = load_suite_config();
+    let loaded = load_config_bundle();
+    let initial_config = loaded.config;
+    let initial_window_states = load_window_state_map();
     let init_clock_circular = clock_config_wants_circular(&initial_config);
     let state = AppState {
         http: http.clone(),
@@ -275,6 +281,12 @@ pub fn run() {
         calendar: CalendarClient::new(http.clone()),
         ics: IcsClient::new(http),
         config: Arc::new(RwLock::new(initial_config.clone())),
+        user_doc: Arc::new(RwLock::new(loaded.user_doc)),
+        pushed_defaults: Arc::new(RwLock::new(loaded.pushed_defaults)),
+        migration_note: Arc::new(RwLock::new(loaded.migration_note)),
+        persist_mutex: Arc::new(TokioMutex::new(())),
+        window_states: Arc::new(StdRwLock::new(initial_window_states)),
+        window_state_flush_seq: Arc::new(AtomicU64::new(0)),
         hover_zones: Arc::new(StdRwLock::new(HashMap::new())),
         clock_circular_mask: Arc::new(AtomicBool::new(init_clock_circular)),
         latest_update: Arc::new(RwLock::new(None)),
@@ -291,6 +303,7 @@ pub fn run() {
         .setup(move |app| {
             // Configure main weather widget window initial appearance & taskbar policy
             if let Some(win) = app.get_webview_window("main") {
+                restore_saved_window_position(app.handle(), &win, "main");
                 let resolved = resolve_for_widget(&initial_config, "weather");
                 let _ = apply_window_effects(&win, &resolved, true, false);
 
@@ -302,8 +315,11 @@ pub fn run() {
 
                 let win_clone = win.clone();
                 let app_handle = app.handle().clone();
-                win.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
+                win.on_window_event(move |event| match event {
+                    WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                        schedule_window_geometry_save(&app_handle, &win_clone, "main");
+                    }
+                    WindowEvent::CloseRequested { api, .. } => {
                         let st = app_handle.state::<AppState>();
                         let hide = st
                             .config
@@ -317,6 +333,7 @@ pub fn run() {
                             sync_tray_menu_state(&app_handle);
                         }
                     }
+                    _ => {}
                 });
             }
 
@@ -473,6 +490,13 @@ pub fn run() {
             apply_window_appearance,
             set_widget_always_on_top,
             set_hover_interactive_rects,
+            get_config_storage_status,
+            export_user_settings,
+            import_user_settings,
+            reset_settings_section,
+            restore_config_backup,
+            sync_pushed_defaults_now,
+            open_config_folder,
             // Updater controller
             get_app_version,
             get_cached_update,

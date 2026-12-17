@@ -17,8 +17,11 @@ import {
   DEFAULT_WEATHER_CONFIG,
   type CalendarWidgetConfig,
   type ClockWidgetConfig,
+  type ConfigStorageStatus,
   type GlobalSettings,
+  type ImportSettingsMode,
   type InteractiveRect,
+  type ResetSettingsSection,
   type SuiteConfig,
   type WeatherWidgetConfig,
   type WidgetDescriptor,
@@ -29,6 +32,84 @@ import type { DetectedLocation, TownshipInfo, WeatherBundle } from '../models/we
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+export interface CoalescedSaver<T, R> {
+  schedule: (value: T, immediate?: boolean) => void;
+  isBusy: () => boolean;
+  cancel: () => void;
+}
+
+/**
+ * Coalesce high-frequency UI updates (color pickers, range sliders) into serialized IPC calls
+ * with at most one in-flight request and a trailing-edge flush so rapid drags never flood
+ * the Rust/Win32 pipeline or overwrite newer local edits with stale broadcast echoes.
+ */
+export function createCoalescedSaver<T, R>(
+  saveFn: (value: T) => Promise<R>,
+  onResult?: (res: R) => void,
+  throttleMs = 110,
+): CoalescedSaver<T, R> {
+  let pending: T | null = null;
+  let inFlight = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let lastSentAt = 0;
+  let suppressEchoUntil = 0;
+
+  const pump = async () => {
+    if (inFlight || pending === null) return;
+    const now = Date.now();
+    const wait = Math.max(0, lastSentAt + throttleMs - now);
+    if (wait > 0) {
+      if (!timer) {
+        timer = setTimeout(() => {
+          timer = null;
+          void pump();
+        }, wait);
+      }
+      return;
+    }
+
+    const next = pending;
+    pending = null;
+    inFlight = true;
+    lastSentAt = Date.now();
+    suppressEchoUntil = lastSentAt + throttleMs + 180;
+    try {
+      const res = await saveFn(next);
+      onResult?.(res);
+    } catch {
+      // Ignore transient IPC errors during rapid updates or window teardown
+    } finally {
+      inFlight = false;
+      if (pending !== null) {
+        void pump();
+      }
+    }
+  };
+
+  return {
+    schedule: (value: T, immediate = false) => {
+      pending = value;
+      suppressEchoUntil = Date.now() + throttleMs + 220;
+      if (immediate) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        lastSentAt = 0;
+      }
+      void pump();
+    },
+    isBusy: () => inFlight || pending !== null || timer !== null || Date.now() < suppressEchoUntil,
+    cancel: () => {
+      pending = null;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    },
+  };
 }
 
 const SUITE_LS_KEY = 'tww_suite_config_v4';
@@ -381,6 +462,83 @@ export async function setHoverInteractiveRects(
   } catch {
     // Ignore transient IPC errors during window teardown
   }
+}
+
+export async function getConfigStorageStatus(): Promise<ConfigStorageStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      configDir: '(瀏覽器預覽模式 / localStorage)',
+      userSettingsPath: 'localStorage',
+      schemaVersion: 5,
+      appVersion: '0.4.1',
+      customFieldCount: 0,
+      customizedSections: [],
+      backups: [],
+      defaultsPushVersion: 'bundled-v5',
+      defaultsPushSource: 'bundled',
+      defaultsPushSyncedAt: null,
+      extraPalettes: [],
+      lastMigrationNote: null,
+    };
+  }
+  return invoke<ConfigStorageStatus>('get_config_storage_status');
+}
+
+export async function exportUserSettings(includeApiKeys = false): Promise<string> {
+  if (!isTauriRuntime()) {
+    const cfg = loadPreviewConfig();
+    return JSON.stringify(
+      {
+        format: 'taiwan-widget-suite-user-settings',
+        schemaVersion: 5,
+        overrides: cfg,
+      },
+      null,
+      2,
+    );
+  }
+  return invoke<string>('export_user_settings', { includeApiKeys });
+}
+
+export async function importUserSettings(
+  rawJson: string,
+  mode: ImportSettingsMode,
+): Promise<SuiteConfig> {
+  if (!isTauriRuntime()) {
+    const parsed = JSON.parse(rawJson) as { overrides?: Partial<SuiteConfig> };
+    const next = { ...loadPreviewConfig(), ...(parsed.overrides ?? {}) } as SuiteConfig;
+    savePreviewConfig(next);
+    return next;
+  }
+  return invoke<SuiteConfig>('import_user_settings', { rawJson, mode });
+}
+
+export async function resetSettingsSection(section: ResetSettingsSection): Promise<SuiteConfig> {
+  if (!isTauriRuntime()) {
+    const next = structuredClone(DEFAULT_SUITE_CONFIG);
+    savePreviewConfig(next);
+    return next;
+  }
+  return invoke<SuiteConfig>('reset_settings_section', { section });
+}
+
+export async function restoreConfigBackup(filename: string): Promise<SuiteConfig> {
+  if (!isTauriRuntime()) {
+    return loadPreviewConfig();
+  }
+  return invoke<SuiteConfig>('restore_config_backup', { filename });
+}
+
+export async function syncPushedDefaultsNow(): Promise<ConfigStorageStatus> {
+  if (!isTauriRuntime()) {
+    return getConfigStorageStatus();
+  }
+  return invoke<ConfigStorageStatus>('sync_pushed_defaults_now');
+}
+
+export async function openConfigFolder(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('open_config_folder');
 }
 
 // ── Updater Controller IPC ───────────────────────────────────────────────────

@@ -3,6 +3,7 @@
   import { createHoverZoneReporter, type HoverZoneReporter } from '../../controllers/hoverFade';
   import {
     applyWindowAppearance,
+    createCoalescedSaver,
     getSuiteConfig,
     getTaiwanCalendarYear,
     getVisibleWidgets,
@@ -417,11 +418,25 @@
     syncWindowSize();
   }
 
+  const clockSaver = createCoalescedSaver(
+    saveClockConfig,
+    (st) => {
+      effectState = st;
+    },
+    110,
+  );
+
   async function updateClockConfig(patch: Partial<ClockWidgetConfig>, resize = false) {
     const prevStyle = suiteConfig.clock.style;
     const next: ClockWidgetConfig = { ...suiteConfig.clock, ...patch };
     suiteConfig = { ...suiteConfig, clock: next };
-    effectState = await saveClockConfig(next);
+    const immediate =
+      patch.alarms !== undefined ||
+      patch.timers !== undefined ||
+      patch.stopwatches !== undefined ||
+      patch.clickThrough !== undefined ||
+      patch.style !== undefined;
+    clockSaver.schedule(next, immediate);
     if (
       resize ||
       (patch.style !== undefined && patch.style !== prevStyle) ||
@@ -990,8 +1005,13 @@
 
       cleanupEvents = await listenSuiteEvents({
         onConfigUpdated: (updated) => {
-          const prevScale = appearance.widgetScale;
+          const prevApp = appearance;
           const prevStyle = suiteConfig.clock.style;
+          const prevCircular = lastSyncedCircular;
+          if (clockSaver.isBusy()) {
+            suiteConfig = { ...updated, clock: suiteConfig.clock };
+            return;
+          }
           suiteConfig = updated;
           const nextCircular =
             (updated.clock.style === 'analog-realistic' ||
@@ -1001,11 +1021,21 @@
             !showSettings &&
             activeRinging === null;
           lastSyncedCircular = nextCircular;
-          void applyWindowAppearance('clock', nextCircular).then((st) => {
-            effectState = st;
-          });
-          const nextScale = resolveAppearance(updated.global, updated.clock.overrides).widgetScale;
-          if (Math.abs(nextScale - prevScale) > 0.001 || updated.clock.style !== prevStyle) {
+          const nextApp = resolveAppearance(updated.global, updated.clock.overrides);
+          if (
+            nextApp.theme !== prevApp.theme ||
+            nextApp.backdropMode !== prevApp.backdropMode ||
+            nextApp.cornerStyle !== prevApp.cornerStyle ||
+            nextCircular !== prevCircular
+          ) {
+            void applyWindowAppearance('clock', nextCircular).then((st) => {
+              effectState = st;
+            });
+          }
+          if (
+            Math.abs(nextApp.widgetScale - prevApp.widgetScale) > 0.001 ||
+            updated.clock.style !== prevStyle
+          ) {
             syncWindowSize();
           }
         },
@@ -1026,6 +1056,7 @@
     })();
 
     return () => {
+      clockSaver.cancel();
       stopRepeatingChime();
       hoverReporter?.destroy();
       hoverReporter = null;

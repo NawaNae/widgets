@@ -1,9 +1,11 @@
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::controllers::settings_controller::SETTINGS_UPDATED_EVENT;
+use crate::controllers::settings_controller::{
+    apply_pushed_defaults_update, persist_config_snapshot, SETTINGS_UPDATED_EVENT,
+};
 use crate::controllers::AppState;
 use crate::models::{UpdateApplyResult, UpdateCheckResult};
-use crate::services::config_store::persist_suite_config;
+use crate::services::defaults_pusher::sync_remote_defaults;
 use crate::services::updater_service::{
     check_github_release, current_app_version, download_and_apply_update,
 };
@@ -45,9 +47,9 @@ pub async fn check_for_updates(
     let updated_cfg = {
         let mut guard = state.config.write().await;
         guard.global.update.last_checked_at = Some(result.checked_at.clone());
-        let _ = persist_suite_config(&guard);
         guard.clone()
     };
+    let _ = persist_config_snapshot(&state, &updated_cfg, &[]).await;
 
     let _ = app.emit(SETTINGS_UPDATED_EVENT, &updated_cfg);
     let _ = app.emit(UPDATE_STATUS_EVENT, &result);
@@ -76,16 +78,23 @@ pub async fn download_and_install_update(
 /// Periodic background update check invoked by the scheduler in `lib.rs`.
 pub async fn run_background_update_check(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let (auto_check, auto_update, repo, include_pre, skipped_version) = {
+    let (auto_check, auto_update, sync_defaults, repo, include_pre, skipped_version) = {
         let guard = state.config.read().await;
         (
             guard.global.update.auto_check,
             guard.global.update.auto_update,
+            guard.global.update.sync_pushed_defaults,
             guard.global.update.github_repo.clone(),
             guard.global.update.include_prerelease,
             guard.global.update.skipped_version.clone(),
         )
     };
+
+    if sync_defaults {
+        if let Ok(Some(pushed_doc)) = sync_remote_defaults(&state.http, &repo).await {
+            let _ = apply_pushed_defaults_update(app, &state, pushed_doc).await;
+        }
+    }
 
     if !auto_check {
         return;
@@ -103,9 +112,9 @@ pub async fn run_background_update_check(app: &AppHandle) {
     let updated_cfg = {
         let mut guard = state.config.write().await;
         guard.global.update.last_checked_at = Some(result.checked_at.clone());
-        let _ = persist_suite_config(&guard);
         guard.clone()
     };
+    let _ = persist_config_snapshot(&state, &updated_cfg, &[]).await;
     let _ = app.emit(SETTINGS_UPDATED_EVENT, &updated_cfg);
     let _ = app.emit(UPDATE_STATUS_EVENT, &result);
 

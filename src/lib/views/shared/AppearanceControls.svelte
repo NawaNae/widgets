@@ -29,6 +29,7 @@
     onChange: (patch: Partial<AppearanceValues>) => void;
     hoverFadeScope?: HoverFadeScope;
     onChangeHoverFadeScope?: (scope: HoverFadeScope) => void;
+    extraPalettes?: ColorPalettePreset[];
     compact?: boolean;
   }
 
@@ -37,8 +38,15 @@
     onChange,
     hoverFadeScope = 'single',
     onChangeHoverFadeScope,
+    extraPalettes = [],
     compact = false,
   }: Props = $props();
+
+  const allPalettes = $derived.by(() => {
+    const seen = new Set(COLOR_PALETTE_PRESETS.map((p) => p.id));
+    const extras = extraPalettes.filter((p) => p.id && !seen.has(p.id));
+    return [...COLOR_PALETTE_PRESETS, ...extras];
+  });
 
   const GLOW_PRESETS = ['#60cdff', '#38f2b8', '#fbbf24', '#f472b6', '#c084fc', '#ffffff'];
   const PRIMARY_SWATCHES = ['#60cdff', '#34d399', '#f472b6', '#fbbf24', '#a78bfa', '#2563eb'];
@@ -98,7 +106,7 @@
         <span class="row-sub">一鍵套用毛玻璃底色、主色與副色組合</span>
       </div>
       <div class="palette-grid">
-        {#each COLOR_PALETTE_PRESETS as preset (preset.id)}
+        {#each allPalettes as preset (preset.id)}
           {@const selected = isPaletteActive(preset)}
           <button
             type="button"

@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::calendar::{CalendarReminder, CalendarSubscription};
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+pub const USER_SETTINGS_FORMAT_ID: &str = "taiwan-widget-suite-user-settings";
 
 /// Native window corner preference synced with CSS `--radius-shell` to prevent OS backdrop bleed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -63,6 +64,9 @@ pub struct UpdateSettings {
     pub check_interval_hours: u32,
     pub auto_update: bool,
     pub include_prerelease: bool,
+    /// Allow syncing non-destructive pushed defaults & extra palette/ticker catalogs from GitHub.
+    /// Never overwrites user-customized fields or protected personal settings.
+    pub sync_pushed_defaults: bool,
     pub github_repo: String,
     pub last_checked_at: Option<String>,
     pub skipped_version: Option<String>,
@@ -75,6 +79,7 @@ impl Default for UpdateSettings {
             check_interval_hours: 24,
             auto_update: false,
             include_prerelease: false,
+            sync_pushed_defaults: true,
             github_repo: "NawaNae/widgets".to_string(),
             last_checked_at: None,
             skipped_version: None,
@@ -564,6 +569,135 @@ pub struct WindowEffectState {
     /// or `None` when WebView CSS controls arbitrary rounding (pure-glass, transparent-glow, or solid themes).
     pub native_corner_radius_px: Option<u32>,
     pub supports_native_round: bool,
+}
+
+/// On-disk sparse user settings file (`user-settings.json`, Schema v5).
+/// Stores ONLY user-customized / explicitly-locked fields so app updates and pushed defaults
+/// never overwrite personal preferences while still delivering new defaults for untouched keys.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UserSettingsDocument {
+    pub format: String,
+    pub schema_version: u32,
+    pub last_app_version: String,
+    pub updated_at: String,
+    /// Sparse JSON object of user overrides; also preserves unknown future keys across downgrades.
+    pub overrides: serde_json::Value,
+}
+
+impl Default for UserSettingsDocument {
+    fn default() -> Self {
+        Self {
+            format: USER_SETTINGS_FORMAT_ID.to_string(),
+            schema_version: CURRENT_SCHEMA_VERSION,
+            last_app_version: String::new(),
+            updated_at: String::new(),
+            overrides: serde_json::json!({}),
+        }
+    }
+}
+
+/// Additive color palette preset delivered by bundled or pushed defaults catalog.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CatalogPalettePreset {
+    pub id: String,
+    pub name: String,
+    pub glass_bg_color: Option<String>,
+    pub accent_primary: Option<String>,
+    pub accent_secondary: Option<String>,
+}
+
+impl Default for CatalogPalettePreset {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            glass_bg_color: None,
+            accent_primary: None,
+            accent_secondary: None,
+        }
+    }
+}
+
+/// Layer 2 non-destructive pushed defaults document (`pushed-defaults.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PushedDefaultsDoc {
+    pub defaults_version: String,
+    pub min_app_version: Option<String>,
+    pub synced_at: String,
+    /// `"bundled"` | `"github-remote"`
+    pub source: String,
+    pub sha256: Option<String>,
+    /// Suggested default overrides (strictly filtered through NEVER_OVERRIDE_PATHS before merge).
+    pub defaults: serde_json::Value,
+    /// Additive palette presets appended to the appearance picker without changing user's active style.
+    pub extra_palettes: Vec<CatalogPalettePreset>,
+}
+
+impl Default for PushedDefaultsDoc {
+    fn default() -> Self {
+        Self {
+            defaults_version: "bundled-v5".to_string(),
+            min_app_version: None,
+            synced_at: String::new(),
+            source: "bundled".to_string(),
+            sha256: None,
+            defaults: serde_json::json!({}),
+            extra_palettes: vec![],
+        }
+    }
+}
+
+/// Metadata for an automatic or pre-upgrade backup snapshot under `config/backups/`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConfigBackupInfo {
+    pub filename: String,
+    pub created_at: String,
+    pub reason: String,
+    pub size_bytes: u64,
+}
+
+impl Default for ConfigBackupInfo {
+    fn default() -> Self {
+        Self {
+            filename: String::new(),
+            created_at: String::new(),
+            reason: String::new(),
+            size_bytes: 0,
+        }
+    }
+}
+
+/// Mode for importing a user settings backup JSON file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ImportSettingsMode {
+    /// Replace all user settings overrides (after creating an automatic safety backup).
+    #[default]
+    All,
+    /// Import only appearance/theme/color overrides while preserving weather location, reminders, alarms, and API keys.
+    AppearanceOnly,
+}
+
+/// Diagnostic summary returned to the Settings Center for backup, defaults push, and reset controls.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConfigStorageStatus {
+    pub config_dir: String,
+    pub user_settings_path: String,
+    pub schema_version: u32,
+    pub app_version: String,
+    pub custom_field_count: usize,
+    pub customized_sections: Vec<String>,
+    pub backups: Vec<ConfigBackupInfo>,
+    pub defaults_push_version: String,
+    pub defaults_push_source: String,
+    pub defaults_push_synced_at: Option<String>,
+    pub extra_palettes: Vec<CatalogPalettePreset>,
+    pub last_migration_note: Option<String>,
 }
 
 #[cfg(test)]

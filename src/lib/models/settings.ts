@@ -28,9 +28,43 @@ export interface UpdateSettings {
   checkIntervalHours: number;
   autoUpdate: boolean;
   includePrerelease: boolean;
+  syncPushedDefaults: boolean;
   githubRepo: string;
   lastCheckedAt?: string | null;
   skippedVersion?: string | null;
+}
+
+export interface CatalogPalettePreset {
+  id: string;
+  name: string;
+  glassBgColor: string | null;
+  accentPrimary: string | null;
+  accentSecondary: string | null;
+}
+
+export interface ConfigBackupInfo {
+  filename: string;
+  createdAt: string;
+  reason: string;
+  sizeBytes: number;
+}
+
+export type ImportSettingsMode = 'all' | 'appearance-only';
+export type ResetSettingsSection = 'appearance' | 'weather' | 'calendar' | 'clock' | 'all';
+
+export interface ConfigStorageStatus {
+  configDir: string;
+  userSettingsPath: string;
+  schemaVersion: number;
+  appVersion: string;
+  customFieldCount: number;
+  customizedSections: string[];
+  backups: ConfigBackupInfo[];
+  defaultsPushVersion: string;
+  defaultsPushSource: string;
+  defaultsPushSyncedAt: string | null;
+  extraPalettes: CatalogPalettePreset[];
+  lastMigrationNote: string | null;
 }
 
 export interface GlobalSettings {
@@ -234,6 +268,7 @@ export const DEFAULT_UPDATE_SETTINGS: UpdateSettings = {
   checkIntervalHours: 24,
   autoUpdate: false,
   includePrerelease: false,
+  syncPushedDefaults: true,
   githubRepo: 'NawaNae/widgets',
   lastCheckedAt: null,
   skippedVersion: null,
