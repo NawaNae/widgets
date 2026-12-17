@@ -1,3 +1,9 @@
+import type {
+  CalendarReminder,
+  CalendarSubscription,
+  QuickCalendarProvider,
+} from './calendar';
+
 export type ThemeId =
   | 'win11-acrylic'
   | 'macos-vibrancy'
@@ -100,6 +106,10 @@ export interface CalendarWidgetConfig {
   weekStartSunday: boolean;
   showRocYear: boolean;
   showHolidayPanel: boolean;
+  reminders: CalendarReminder[];
+  subscriptions: CalendarSubscription[];
+  quickCalendarProvider: QuickCalendarProvider;
+  notifySyncedEvents: boolean;
   overrides: AppearanceOverrides;
 }
 
@@ -248,6 +258,10 @@ export const DEFAULT_CALENDAR_CONFIG: CalendarWidgetConfig = {
   weekStartSunday: true,
   showRocYear: true,
   showHolidayPanel: true,
+  reminders: [],
+  subscriptions: [],
+  quickCalendarProvider: 'google',
+  notifySyncedEvents: false,
   overrides: { ...DEFAULT_OVERRIDES },
 };
 
@@ -293,7 +307,12 @@ export const DEFAULT_SUITE_CONFIG: SuiteConfig = {
   schemaVersion: 4,
   global: { ...DEFAULT_GLOBAL_SETTINGS, update: { ...DEFAULT_UPDATE_SETTINGS } },
   weather: { ...DEFAULT_WEATHER_CONFIG, overrides: { ...DEFAULT_OVERRIDES } },
-  calendar: { ...DEFAULT_CALENDAR_CONFIG, overrides: { ...DEFAULT_OVERRIDES } },
+  calendar: {
+    ...DEFAULT_CALENDAR_CONFIG,
+    reminders: [],
+    subscriptions: [],
+    overrides: { ...DEFAULT_OVERRIDES },
+  },
   clock: {
     ...DEFAULT_CLOCK_CONFIG,
     alarms: [],

@@ -15,7 +15,9 @@ use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tokio::sync::RwLock;
 
-use crate::controllers::calendar_controller::get_taiwan_calendar_year;
+use crate::controllers::calendar_controller::{
+    get_cached_calendar_events, get_taiwan_calendar_year, sync_calendar_subscriptions,
+};
 use crate::controllers::settings_controller::{
     apply_window_appearance, get_suite_config, resolve_for_widget, save_calendar_config,
     save_clock_config, save_global_settings, save_weather_config, set_clock_click_through,
@@ -30,16 +32,17 @@ use crate::controllers::weather_controller::{
 };
 use crate::controllers::window_controller::{
     close_current_window, collect_visible_widgets, ensure_settings_center_window,
-    ensure_widget_window, get_visible_widgets, hide_to_tray, list_widgets, open_external_url,
-    open_settings_center, open_settings_center_with_section, open_widget, quit_app,
-    record_open_widget, set_widget_visible, sync_tray_menu_state, toggle_widget,
-    toggle_widget_window, TrayMenuState,
+    ensure_widget_window, get_active_alert, get_visible_widgets, hide_to_tray, list_widgets,
+    open_external_url, open_settings_center, open_settings_center_with_section, open_widget,
+    quit_app, record_open_widget, respond_alert, set_widget_visible, show_alert_window,
+    sync_tray_menu_state, toggle_widget, toggle_widget_window, TrayMenuState,
 };
 use crate::controllers::AppState;
 use crate::services::aqi_client::AqiClient;
 use crate::services::calendar_client::CalendarClient;
 use crate::services::config_store::load_suite_config;
 use crate::services::cwa_client::CwaClient;
+use crate::services::ics_client::IcsClient;
 use crate::services::updater_service::{cleanup_previous_update_artifacts, current_app_version};
 use crate::services::window_effects::{
     apply_click_through, apply_window_effects, query_cursor_in_window, set_hover_acrylic_suppressed,
@@ -73,7 +76,7 @@ fn spawn_hover_fade_poller(app: AppHandle) {
                 .unwrap_or_default();
 
             for (label, win) in app.webview_windows() {
-                if label == "settings-center" {
+                if label == "settings-center" || label == "alert-popup" {
                     continue;
                 }
                 let entry = tracked.entry(label.clone()).or_default();
@@ -193,10 +196,12 @@ pub fn run() {
         http: http.clone(),
         cwa: CwaClient::new(http.clone()),
         aqi: AqiClient::new(http.clone()),
-        calendar: CalendarClient::new(http),
+        calendar: CalendarClient::new(http.clone()),
+        ics: IcsClient::new(http),
         config: Arc::new(RwLock::new(initial_config.clone())),
         hover_zones: Arc::new(StdRwLock::new(HashMap::new())),
         latest_update: Arc::new(RwLock::new(None)),
+        active_alert: Arc::new(RwLock::new(None)),
     };
 
     tauri::Builder::default()
@@ -379,6 +384,8 @@ pub fn run() {
             auto_detect_location,
             // Calendar controller
             get_taiwan_calendar_year,
+            get_cached_calendar_events,
+            sync_calendar_subscriptions,
             // Settings controller
             get_suite_config,
             save_global_settings,
@@ -401,6 +408,9 @@ pub fn run() {
             toggle_widget,
             set_widget_visible,
             open_settings_center,
+            show_alert_window,
+            get_active_alert,
+            respond_alert,
             hide_to_tray,
             close_current_window,
             quit_app,

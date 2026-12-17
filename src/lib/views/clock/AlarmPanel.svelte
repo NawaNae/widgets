@@ -322,10 +322,10 @@
           <div class="alarm-card card-surface" class:disabled={!alarm.enabled}>
             <div class="alarm-main">
               <div class="alarm-time-row">
-                <span class="alarm-time t-num">{fmt.main}</span>
                 {#if fmt.tag}
                   <span class="alarm-ampm">{fmt.tag}</span>
                 {/if}
+                <span class="alarm-time t-num">{fmt.main}</span>
                 {#if !alarm.soundEnabled}
                   <span class="mute-tag" title="靜音（僅視覺提示）">靜音</span>
                 {/if}

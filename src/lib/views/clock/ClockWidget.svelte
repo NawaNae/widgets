@@ -11,9 +11,11 @@
     listenSuiteEvents,
     openSettingsCenter,
     resizeWidgetWindow,
+    respondAlert,
     saveClockConfig,
     setWidgetAlwaysOnTop,
     setWidgetVisible,
+    showAlertWindow,
     startWindowDrag,
   } from '../../controllers/ipc';
   import { buildAppearanceRootStyle } from '../../models/appearance';
@@ -94,10 +96,11 @@
   let stopwatchRuntimes = $state<Record<string, StopwatchRuntime>>({});
   let timerRuntimes = $state<Record<string, TimerRuntime>>({});
 
-  // Alarm deduplication, snooze queue, and active ringing overlay
+  // Alarm deduplication, snooze queue, and active ringing state
   const triggeredAlarmKeys = new Set<string>();
   let snoozeQueue = $state<SnoozeEntry[]>([]);
   let activeRinging = $state<RingingAlert | null>(null);
+  let usingExternalAlertWindow = $state(false);
 
   const inBrowserPreview = !isTauriRuntime();
   const clock = $derived(suiteConfig.clock);
@@ -163,7 +166,7 @@
   });
 
   const minimalAmPmStyle = $derived(() => {
-    const size = Math.max(11, Math.round(clock.fontSize * 0.28 * appearance.fontScale));
+    const size = Math.max(10, Math.round(clock.fontSize * 0.21 * appearance.fontScale));
     const parts: string[] = [
       `font-family: ${resolveClockFontCss(clock.fontFamily)}`,
       `font-size: ${size}px`,
@@ -328,16 +331,22 @@
       return { w: side, h: side };
     }
     if (clock.style === 'digital-electronic') {
-      const baseW = clock.showSeconds ? 336 : clock.showAmPm ? 304 : 272;
+      const baseW = clock.showSeconds
+        ? clock.showAmPm
+          ? 344
+          : 324
+        : clock.showAmPm
+          ? 284
+          : 262;
       const w = Math.round(baseW * scale);
       const h = Math.round((clock.showDate ? 148 : 118) * scale);
       return { w, h };
     }
-    // digital-minimal: scale comfortably with configured fontSize
+    // digital-minimal: scale comfortably with configured fontSize (compact balanced left AM/PM)
     const fs = clock.fontSize * appearance.fontScale;
-    const extraAmPm = showMinimalStandaloneAmPm ? 1.8 : 0;
-    const lenFactor = Math.max(5.4, formattedTime.length * 0.64 + extraAmPm);
-    const w = Math.min(740, Math.max(228, Math.round((fs * lenFactor + 52) * scale)));
+    const extraAmPm = showMinimalStandaloneAmPm ? 0.65 : 0;
+    const lenFactor = Math.max(5.2, formattedTime.length * 0.62 + extraAmPm);
+    const w = Math.min(740, Math.max(220, Math.round((fs * lenFactor + 44) * scale)));
     const h = Math.min(
       360,
       Math.max(92, Math.round((fs * (formattedDate ? 1.95 : 1.45) + 38) * scale)),
@@ -575,17 +584,51 @@
     if (alert.soundEnabled) {
       startRepeatingChime(alert.kind);
     }
+    if (isTauriRuntime()) {
+      usingExternalAlertWindow = true;
+      void showAlertWindow({
+        kind: alert.kind,
+        id: alert.id,
+        title: alert.title,
+        subtitle: alert.subtitle,
+        snoozeMinutes: alert.snoozeMinutes ?? null,
+        durationSecs: alert.durationSecs ?? null,
+        soundEnabled: alert.soundEnabled,
+        sourceWidget: 'clock',
+      }).catch(() => {
+        // Fallback to inline overlay if popup window failed to spawn
+        usingExternalAlertWindow = false;
+        const rec = computeRecommendedSize();
+        void resizeWidgetWindow(Math.max(rec.w, 304), Math.max(rec.h, 212));
+      });
+    } else {
+      usingExternalAlertWindow = false;
+    }
   }
 
-  function dismissRinging() {
+  function dismissRinging(fromExternal = false) {
     stopRepeatingChime();
+    const wasExternal = usingExternalAlertWindow;
     activeRinging = null;
+    usingExternalAlertWindow = false;
+    if (wasExternal && !fromExternal) {
+      void respondAlert('dismiss');
+    } else if (!wasExternal && isTauriRuntime()) {
+      syncWindowSize();
+    }
   }
 
-  function snoozeRinging() {
+  function snoozeRinging(fromExternal = false) {
     const cur = activeRinging;
+    const wasExternal = usingExternalAlertWindow;
     stopRepeatingChime();
     activeRinging = null;
+    usingExternalAlertWindow = false;
+    if (wasExternal && !fromExternal) {
+      void respondAlert('snooze');
+    } else if (!wasExternal && isTauriRuntime()) {
+      syncWindowSize();
+    }
     if (!cur || cur.kind !== 'alarm') return;
     const mins = Math.max(1, cur.snoozeMinutes ?? 5);
     snoozeQueue = [
@@ -600,10 +643,17 @@
     ];
   }
 
-  function restartRingingTimer() {
+  function restartRingingTimer(fromExternal = false) {
     const cur = activeRinging;
+    const wasExternal = usingExternalAlertWindow;
     stopRepeatingChime();
     activeRinging = null;
+    usingExternalAlertWindow = false;
+    if (wasExternal && !fromExternal) {
+      void respondAlert('restart');
+    } else if (!wasExternal && isTauriRuntime()) {
+      syncWindowSize();
+    }
     if (!cur || cur.kind !== 'timer') return;
     const def = (clock.timers ?? []).find((t) => t.id === cur.id);
     if (!def) return;
@@ -637,7 +687,7 @@
           kind: 'alarm',
           id: due.alarmId,
           title: due.title,
-          subtitle: formatClockPattern(currentDate, clock.use24Hour ? 'HH:mm' : 'hh:mm TT', {
+          subtitle: formatClockPattern(currentDate, clock.use24Hour ? 'HH:mm' : 'TT hh:mm', {
             use24Hour: clock.use24Hour,
             showAmPm: !clock.use24Hour,
             amPmStyle: clock.amPmStyle,
@@ -675,7 +725,7 @@
           kind: 'alarm',
           id: alarm.id,
           title: alarm.label || '鬧鐘響鈴',
-          subtitle: fmt.tag ? `${fmt.main} ${fmt.tag}` : fmt.main,
+          subtitle: fmt.tag ? `${fmt.tag} ${fmt.main}` : fmt.main,
           snoozeMinutes: alarm.snoozeMinutes || 5,
           soundEnabled: alarm.soundEnabled,
         });
@@ -899,6 +949,12 @@
         onHoverFadeChanged: (hovered) => {
           hoverFaded = hovered;
         },
+        onAlertAction: (ev) => {
+          if (ev.sourceWidget !== 'clock') return;
+          if (ev.action === 'snooze') snoozeRinging(true);
+          else if (ev.action === 'restart') restartRingingTimer(true);
+          else dismissRinging(true);
+        },
       });
     })();
 
@@ -1068,14 +1124,14 @@
         {:else}
           <div class="minimal-stage">
             <div class="minimal-time-row">
-              <span class="minimal-time t-num" style={minimalTextStyle()}>
-                {formattedTime}
-              </span>
               {#if showMinimalStandaloneAmPm}
                 <span class="minimal-ampm" style={minimalAmPmStyle()}>
                   {minimalAmPmLabel}
                 </span>
               {/if}
+              <span class="minimal-time t-num" style={minimalTextStyle()}>
+                {formattedTime}
+              </span>
             </div>
             {#if formattedDate}
               <div class="minimal-date t-num" style={minimalDateStyle()}>
@@ -1221,8 +1277,8 @@
       </div>
     {/if}
 
-    <!-- High-Contrast Floating Ringing Alert Overlay -->
-    {#if activeRinging}
+    <!-- Inline Ringing Overlay (browser preview or fallback only; Tauri uses unclipped floating alert window) -->
+    {#if activeRinging && !usingExternalAlertWindow}
       <div class="ringing-overlay" role="alertdialog" aria-modal="true" aria-label={activeRinging.title}>
         <div class="ringing-card">
           <div class="ring-icon" aria-hidden="true">
@@ -1247,7 +1303,7 @@
                 type="button"
                 class="ring-btn secondary"
                 data-hover-keep="true"
-                onclick={snoozeRinging}
+                onclick={() => snoozeRinging()}
               >
                 貪睡 {activeRinging.snoozeMinutes ?? 5} 分鐘
               </button>
@@ -1256,7 +1312,7 @@
                 type="button"
                 class="ring-btn secondary"
                 data-hover-keep="true"
-                onclick={restartRingingTimer}
+                onclick={() => restartRingingTimer()}
               >
                 再計一次
               </button>
@@ -1265,7 +1321,7 @@
               type="button"
               class="ring-btn stop"
               data-hover-keep="true"
-              onclick={dismissRinging}
+              onclick={() => dismissRinging()}
             >
               停止響鈴
             </button>
@@ -1529,7 +1585,7 @@
   .minimal-stage {
     width: 100%;
     height: 100%;
-    padding: 10px 16px;
+    padding: 10px 14px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1542,7 +1598,7 @@
     display: inline-flex;
     align-items: baseline;
     justify-content: center;
-    gap: 6px;
+    gap: 4px;
   }
 
   .minimal-time {
@@ -1554,10 +1610,10 @@
 
   .minimal-ampm {
     line-height: 1;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.03em;
     color: var(--accent-primary);
     white-space: nowrap;
-    opacity: 0.92;
+    opacity: 0.88;
   }
 
   .minimal-date {
