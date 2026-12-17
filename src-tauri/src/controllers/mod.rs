@@ -10,10 +10,11 @@ use std::sync::{Arc, RwLock as StdRwLock};
 use reqwest::Client;
 use tokio::sync::RwLock;
 
-use crate::models::{InteractiveRect, SuiteConfig, UpdateCheckResult};
+use crate::models::{AlarmAlertPayload, InteractiveRect, SuiteConfig, UpdateCheckResult};
 use crate::services::aqi_client::AqiClient;
 use crate::services::calendar_client::CalendarClient;
 use crate::services::cwa_client::CwaClient;
+use crate::services::ics_client::IcsClient;
 
 /// Per-window interactive bounding boxes reported by the View so hover-fade mode
 /// keeps buttons & drag handles clickable while non-button faded areas pass clicks through.
@@ -30,7 +31,9 @@ pub struct AppState {
     pub cwa: CwaClient,
     pub aqi: AqiClient,
     pub calendar: CalendarClient,
+    pub ics: IcsClient,
     pub config: Arc<RwLock<SuiteConfig>>,
     pub hover_zones: Arc<StdRwLock<HashMap<String, HoverZoneState>>>,
     pub latest_update: Arc<RwLock<Option<UpdateCheckResult>>>,
+    pub active_alert: Arc<RwLock<Option<AlarmAlertPayload>>>,
 }

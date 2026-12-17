@@ -4,6 +4,7 @@
   import CalendarWidget from './lib/views/calendar/CalendarWidget.svelte';
   import ClockWidget from './lib/views/clock/ClockWidget.svelte';
   import GlobalSettingsCenter from './lib/views/settings/GlobalSettingsCenter.svelte';
+  import AlertPopupWindow from './lib/views/shared/AlertPopupWindow.svelte';
 
   const viewRole =
     typeof window !== 'undefined'
@@ -13,6 +14,8 @@
 
 {#if viewRole === 'settings-center'}
   <GlobalSettingsCenter />
+{:else if viewRole === 'alert'}
+  <AlertPopupWindow />
 {:else if viewRole === 'calendar'}
   <CalendarWidget />
 {:else if viewRole === 'clock'}

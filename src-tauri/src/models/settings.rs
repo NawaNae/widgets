@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::models::calendar::{CalendarReminder, CalendarSubscription};
+
 pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 
 /// Native window corner preference synced with CSS `--radius-shell` to prevent OS backdrop bleed.
@@ -292,6 +294,12 @@ pub struct CalendarWidgetConfig {
     pub week_start_sunday: bool,
     pub show_roc_year: bool,
     pub show_holiday_panel: bool,
+    pub reminders: Vec<CalendarReminder>,
+    pub subscriptions: Vec<CalendarSubscription>,
+    /// Quick external calendar link target when creating reminders: `"google"` | `"outlook"` | `"none"`
+    pub quick_calendar_provider: String,
+    /// Show desktop alert popup for synced email/ICS events that have a specific start time
+    pub notify_synced_events: bool,
     pub overrides: AppearanceOverrides,
 }
 
@@ -301,6 +309,10 @@ impl Default for CalendarWidgetConfig {
             week_start_sunday: true,
             show_roc_year: true,
             show_holiday_panel: true,
+            reminders: vec![],
+            subscriptions: vec![],
+            quick_calendar_provider: "google".to_string(),
+            notify_synced_events: false,
             overrides: AppearanceOverrides::default(),
         }
     }

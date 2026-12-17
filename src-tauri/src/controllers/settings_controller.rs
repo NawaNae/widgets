@@ -24,6 +24,15 @@ pub fn resolve_for_widget(cfg: &SuiteConfig, widget_id: &str) -> ResolvedAppeara
             }
             r
         }
+        "alert-popup" => {
+            let mut r = cfg.global.resolve(&AppearanceOverrides::default());
+            if r.backdrop_mode == crate::models::BackdropMode::TransparentGlow {
+                r.backdrop_mode = crate::models::BackdropMode::PureGlass;
+            }
+            r.always_on_top = true;
+            r.hover_fade_enabled = false;
+            r
+        }
         other => {
             let overrides = cfg
                 .widget_overrides
@@ -37,9 +46,14 @@ pub fn resolve_for_widget(cfg: &SuiteConfig, widget_id: &str) -> ResolvedAppeara
 
 pub fn sync_all_windows_effects(app: &AppHandle, cfg: &SuiteConfig) {
     for (label, win) in app.webview_windows() {
-        let is_widget = label != "settings-center";
+        let is_widget = label != "settings-center" && label != "alert-popup";
         let resolved = resolve_for_widget(cfg, &label);
         let _ = apply_window_effects(&win, &resolved, is_widget);
+        if label == "alert-popup" {
+            let _ = win.set_always_on_top(true);
+            let _ = apply_click_through(&win, false);
+            continue;
+        }
         if label == "widget-clock" {
             if cfg.clock.click_through {
                 let _ = apply_click_through(&win, true);
@@ -217,7 +231,7 @@ pub async fn apply_window_appearance(
     Ok(apply_window_effects(
         &window,
         &resolved,
-        widget_id != "settings-center",
+        widget_id != "settings-center" && widget_id != "alert-popup",
     ))
 }
 
