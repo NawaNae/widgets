@@ -9,6 +9,7 @@
     getCachedUpdate,
     getSuiteConfig,
     getVisibleWidgets,
+    handleDragRegionMouseDown,
     isTauriRuntime,
     listWidgets,
     listenSuiteEvents,
@@ -224,7 +225,12 @@
   <div class="widget-shell" style={inBrowserPreview ? 'width: 440px; height: 640px;' : undefined}>
     <div class="sheen-layer" aria-hidden="true"></div>
 
-    <header class="center-header" data-tauri-drag-region="deep">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <header
+      class="center-header"
+      data-tauri-drag-region
+      onmousedown={handleDragRegionMouseDown}
+    >
       <div class="title-block">
         <span class="t-title">小工具共用總設定</span>
         <span class="t-caption">管理外觀配色、桌面小工具、系統行為與版本更新</span>

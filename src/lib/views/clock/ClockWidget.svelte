@@ -110,6 +110,33 @@
     clock.style === 'analog-realistic' || clock.style === 'analog-glass',
   );
   const isTransparentGlow = $derived(appearance.backdropMode === 'transparent-glow');
+  const isCircularFrameless = $derived(
+    isAnalog &&
+      (clock.hideAnalogFrame ?? true) &&
+      activeMode === 'clock' &&
+      !showSettings &&
+      activeRinging === null,
+  );
+  const effectiveLedColor = $derived(
+    clock.useCustomElectronicColor ? clock.electronicColor : 'var(--accent-primary)',
+  );
+
+  const STYLE_CYCLE: Array<{ id: ClockStyle; label: string }> = [
+    { id: 'analog-realistic', label: '寫實' },
+    { id: 'analog-glass', label: '玻璃' },
+    { id: 'digital-electronic', label: '電子' },
+    { id: 'digital-minimal', label: '數字' },
+  ];
+
+  const currentStyleLabel = $derived(
+    STYLE_CYCLE.find((s) => s.id === clock.style)?.label ?? '樣式',
+  );
+
+  function cycleClockStyle() {
+    const idx = STYLE_CYCLE.findIndex((s) => s.id === clock.style);
+    const next = STYLE_CYCLE[(idx + 1) % STYLE_CYCLE.length];
+    switchStyle(next.id);
+  }
 
   const rootAppearanceStyle = $derived(buildAppearanceRootStyle(appearance, effectState));
 
@@ -121,9 +148,9 @@
     (clock.timers ?? []).filter((t) => timerRuntimes[t.id]?.running).length,
   );
 
-  // Custom background support (WPF-Desktop-Clock style) when user enables custom bg color and not in transparent-glow
+  // Custom background support (WPF-Desktop-Clock style) when user enables custom bg color and not in transparent-glow or circular frameless
   const shellCustomBgStyle = $derived(() => {
-    if (isTransparentGlow) return '';
+    if (isTransparentGlow || isCircularFrameless) return '';
     if (clock.useCustomBgColor && activeMode === 'clock') {
       return `background: ${hexToRgba(clock.bgColor, clock.bgOpacity)};`;
     }
@@ -242,14 +269,27 @@
 
   const isHoverFadedActive = $derived(hoverFaded && !hoverFadePaused);
 
+  // Sync native OS circular window mask whenever analog frameless state changes
+  let lastSyncedCircular: boolean | null = null;
+  $effect(() => {
+    const wantMask = isCircularFrameless;
+    if (lastSyncedCircular === wantMask) return;
+    lastSyncedCircular = wantMask;
+    void applyWindowAppearance('clock', wantMask).then((st) => {
+      effectState = st;
+    });
+  });
+
   // Keep hover interactive rects synced whenever UI state changes
   $effect(() => {
     const paused = hoverFadePaused;
     // Reference reactive states that change layout/visibility of [data-hover-keep] buttons
     void showControls;
     void isHovering;
+    void hoverFaded;
     void activeMode;
     void clock.style;
+    void isCircularFrameless;
     hoverReporter?.sync(paused);
   });
 
@@ -339,7 +379,7 @@
           ? 284
           : 262;
       const w = Math.round(baseW * scale);
-      const h = Math.round((clock.showDate ? 148 : 118) * scale);
+      const h = Math.round((clock.showDate ? 152 : 124) * scale);
       return { w, h };
     }
     // digital-minimal: scale comfortably with configured fontSize (compact balanced left AM/PM)
@@ -349,7 +389,7 @@
     const w = Math.min(740, Math.max(220, Math.round((fs * lenFactor + 44) * scale)));
     const h = Math.min(
       360,
-      Math.max(92, Math.round((fs * (formattedDate ? 1.95 : 1.45) + 38) * scale)),
+      Math.max(108, Math.round((fs * (formattedDate ? 1.95 : 1.45) + 42) * scale)),
     );
     return { w, h };
   }
@@ -926,7 +966,12 @@
     (async () => {
       suiteConfig = await getSuiteConfig();
       visibleWidgets = await getVisibleWidgets();
-      effectState = await applyWindowAppearance('clock');
+      const initCircular =
+        (suiteConfig.clock.style === 'analog-realistic' ||
+          suiteConfig.clock.style === 'analog-glass') &&
+        (suiteConfig.clock.hideAnalogFrame ?? true);
+      lastSyncedCircular = initCircular;
+      effectState = await applyWindowAppearance('clock', initCircular);
       syncWindowSize();
       hoverReporter?.sync(hoverFadePaused);
 
@@ -935,7 +980,15 @@
           const prevScale = appearance.widgetScale;
           const prevStyle = suiteConfig.clock.style;
           suiteConfig = updated;
-          void applyWindowAppearance('clock').then((st) => {
+          const nextCircular =
+            (updated.clock.style === 'analog-realistic' ||
+              updated.clock.style === 'analog-glass') &&
+            (updated.clock.hideAnalogFrame ?? true) &&
+            activeMode === 'clock' &&
+            !showSettings &&
+            activeRinging === null;
+          lastSyncedCircular = nextCircular;
+          void applyWindowAppearance('clock', nextCircular).then((st) => {
             effectState = st;
           });
           const nextScale = resolveAppearance(updated.global, updated.clock.overrides).widgetScale;
@@ -968,12 +1021,8 @@
     };
   });
 
-  const topActionVisible = $derived(
-    !showSettings &&
-      (showControls || isHovering || appearance.hoverFadeEnabled || activeMode !== 'clock'),
-  );
-  const bottomDockVisible = $derived(
-    !showSettings && (showControls || isHovering || activeMode !== 'clock'),
+  const controlsVisible = $derived(
+    !showSettings && (showControls || isHovering || hoverFaded || activeMode !== 'clock'),
   );
 </script>
 
@@ -991,6 +1040,8 @@
     class="widget-shell clock-shell"
     class:locked={clock.lockPosition}
     class:analog-frame={isAnalog && activeMode === 'clock'}
+    class:circular-frameless={isCircularFrameless}
+    class:controls-visible={controlsVisible}
     class:hover-faded={isHoverFadedActive}
     style="{shellCustomBgStyle()} {inBrowserPreview ? `width: ${computeRecommendedSize().w}px; height: ${computeRecommendedSize().h}px;` : ''}"
     onmousedown={handleSurfaceMouseDown}
@@ -999,15 +1050,28 @@
     onmouseenter={() => (isHovering = true)}
     onmouseleave={() => (isHovering = false)}
   >
-    {#if !clock.useCustomBgColor || activeMode !== 'clock'}
+    {#if (!clock.useCustomBgColor || activeMode !== 'clock') && !isCircularFrameless}
       <div class="sheen-layer" aria-hidden="true"></div>
     {/if}
 
-    <!-- Zone 1: Top-Right Compact Action Pill (never clipped even at 75% scale) -->
-    {#if topActionVisible}
-      <div class="top-action-pill" role="toolbar" aria-label="桌面時鐘視窗控制">
+    <!-- Zone 1: Top Compact Action Pill (unified hover-reveal; centered inside circular dial) -->
+    {#if !showSettings}
+      <div class="top-action-pill hover-reveal-controls" role="toolbar" aria-label="桌面時鐘視窗控制">
         {#if appearance.hoverFadeEnabled}
           <HoverDragButton compact={true} disabled={clock.lockPosition} />
+        {/if}
+
+        {#if activeMode === 'clock'}
+          <button
+            type="button"
+            class="tb-style-cycle"
+            data-hover-keep="true"
+            onclick={cycleClockStyle}
+            title="切換時鐘樣式（寫實 / 玻璃 / 電子 / 數字）"
+          >
+            <span>{currentStyleLabel}</span>
+            <span class="cycle-ico" aria-hidden="true">↻</span>
+          </button>
         {/if}
 
         <button
@@ -1105,9 +1169,11 @@
             numerals={clock.dialNumerals}
             theme={appearance.theme}
             backdropMode={appearance.backdropMode}
+            accentPrimary={appearance.accentPrimary}
             glowColor={appearance.glowColor}
             glowStrength={appearance.glowStrength}
             customTextColor={clock.useCustomTextColor ? hexToRgba(clock.textColor, clock.textOpacity) : null}
+            framelessGlass={isCircularFrameless && !isTransparentGlow}
           />
         {:else if clock.style === 'digital-electronic'}
           <SevenSegmentClock
@@ -1115,7 +1181,7 @@
             showSeconds={clock.showSeconds}
             showDate={clock.showDate}
             dateFormat={clock.dateFormat}
-            ledColor={clock.electronicColor}
+            ledColor={effectiveLedColor}
             glowStrength={appearance.glowStrength}
             use24Hour={clock.use24Hour}
             showAmPm={clock.showAmPm}
@@ -1179,9 +1245,14 @@
       </div>
     {/if}
 
-    <!-- Zone 2: Bottom Compact Mode & Style Dock -->
-    {#if bottomDockVisible}
-      <div class="bottom-mode-dock" class:panel-dock={activeMode !== 'clock'} role="navigation" aria-label="時鐘模式與樣式切換">
+    <!-- Zone 2: Bottom Compact Mode & Style Dock (unified hover-reveal; single-row on short windows) -->
+    {#if !showSettings}
+      <div
+        class="bottom-mode-dock hover-reveal-controls"
+        class:panel-dock={activeMode !== 'clock'}
+        role="navigation"
+        aria-label="時鐘模式與樣式切換"
+      >
         {#if activeMode === 'clock'}
           <div class="style-chip-row">
             <button
@@ -1370,6 +1441,14 @@
     box-shadow: var(--shell-shadow);
     overflow: hidden;
     cursor: grab;
+    container-type: size;
+  }
+
+  .widget-shell.circular-frameless {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    overflow: visible;
   }
 
   .widget-shell:active {
@@ -1388,36 +1467,60 @@
     z-index: 1;
   }
 
-  /* ── Zone 1: Top-Right Compact Action Pill (zero clipping) ── */
+  /* ── Zone 1: Top Compact Action Pill (zero vertical overlap & zero clipping) ── */
   .top-action-pill {
     position: absolute;
     top: 6px;
     right: 6px;
     z-index: 32;
     display: inline-flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: center;
     gap: 2px;
     padding: 2px 4px;
     border-radius: 999px;
-    background: rgba(16, 22, 32, 0.84);
+    background: rgba(16, 22, 32, 0.86);
     border: 1px solid rgba(255, 255, 255, 0.18);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.42);
     backdrop-filter: blur(12px);
     max-width: calc(100% - 12px);
-    animation: pill-fade-in 130ms ease;
   }
 
-  @keyframes pill-fade-in {
-    from {
-      opacity: 0;
-      transform: translateY(-3px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
+  .circular-frameless .top-action-pill {
+    top: 22px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    max-width: 72%;
+  }
+
+  .tb-style-cycle {
+    display: none;
+    align-items: center;
+    gap: 3px;
+    border: none;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-primary);
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    cursor: pointer;
+    white-space: nowrap;
+    margin-right: 2px;
+    transition: background 120ms ease, color 120ms ease;
+  }
+
+  .tb-style-cycle:hover {
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
+  }
+
+  .cycle-ico {
+    font-size: 10px;
+    line-height: 1;
   }
 
   .tb-icon {
@@ -1442,8 +1545,8 @@
   }
 
   .tb-icon.active {
-    background: rgba(96, 205, 255, 0.25);
-    color: #60cdff;
+    background: var(--accent-soft);
+    color: var(--accent-primary);
   }
 
   .tb-icon.close:hover {
@@ -1461,30 +1564,23 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
+    gap: 5px;
     max-width: calc(100% - 12px);
-    animation: dock-fade-in 140ms ease;
+  }
+
+  .circular-frameless .bottom-mode-dock {
+    bottom: 20px;
+    max-width: 78%;
   }
 
   .bottom-mode-dock.panel-dock {
     width: calc(100% - 16px);
   }
 
-  @keyframes dock-fade-in {
-    from {
-      opacity: 0;
-      transform: translate(-50%, 4px);
-    }
-    to {
-      opacity: 1;
-      transform: translate(-50%, 0);
-    }
-  }
-
   .style-chip-row,
   .mode-tab-row {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: center;
     gap: 2px;
@@ -1495,6 +1591,52 @@
     box-shadow: 0 5px 18px rgba(0, 0, 0, 0.42);
     backdrop-filter: blur(12px);
     max-width: 100%;
+  }
+
+  /* Short digital clocks: hide stacked style row & show inline style-cycle button in top bar */
+  @container (max-height: 164px) {
+    .top-action-pill {
+      top: 4px;
+      right: 6px;
+    }
+
+    .bottom-mode-dock {
+      bottom: 4px;
+      gap: 0;
+    }
+
+    .style-chip-row {
+      display: none;
+    }
+
+    .tb-style-cycle {
+      display: inline-flex;
+    }
+  }
+
+  /* Compact scaled circular dials (e.g. 75% scale): keep pills comfortably inside the arc */
+  @container (max-width: 235px) {
+    .circular-frameless .top-action-pill {
+      top: 18px;
+      padding: 1.5px 3px;
+      gap: 1px;
+    }
+
+    .circular-frameless .bottom-mode-dock {
+      bottom: 16px;
+      gap: 3px;
+    }
+
+    .tb-icon {
+      width: 19px;
+      height: 19px;
+    }
+
+    .dock-chip,
+    .mode-tab {
+      font-size: 9.5px;
+      padding: 2.5px 5.5px;
+    }
   }
 
   .panel-dock .mode-tab-row {

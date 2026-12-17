@@ -49,30 +49,33 @@ pub fn apply_window_effects(
     window: &WebviewWindow,
     appearance: &ResolvedAppearance,
     apply_taskbar_policy: bool,
+    circular_mask: bool,
 ) -> WindowEffectState {
     let _ = window.set_always_on_top(appearance.always_on_top);
     if apply_taskbar_policy {
         let _ = window.set_skip_taskbar(appearance.hide_from_taskbar);
     }
 
-    // Disable OS window drop shadow in TransparentGlow mode so zero rectangular frame surrounds floating content.
-    let enable_shadow = appearance.backdrop_mode != BackdropMode::TransparentGlow;
+    // Disable OS window drop shadow in TransparentGlow or circular frameless clock mode
+    // so zero rectangular frame/shadow surrounds floating or circular content.
+    let enable_shadow =
+        appearance.backdrop_mode != BackdropMode::TransparentGlow && !circular_mask;
     let _ = window.set_shadow(enable_shadow);
 
     #[cfg(target_os = "windows")]
     {
-        win32::apply_windows_effects(window, appearance, false)
+        win32::apply_windows_effects(window, appearance, false, circular_mask)
     }
 
     #[cfg(target_os = "macos")]
     {
-        macos::apply_macos_effects(window, appearance)
+        macos::apply_macos_effects(window, appearance, circular_mask)
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         use crate::models::CornerStyle;
-        let _ = (window, appearance);
+        let _ = (window, appearance, circular_mask);
         WindowEffectState {
             native_corner_radius_px: match appearance.corner_style {
                 CornerStyle::Square => Some(0),
@@ -89,14 +92,15 @@ pub fn set_hover_acrylic_suppressed(
     window: &WebviewWindow,
     appearance: &ResolvedAppearance,
     suppressed: bool,
+    circular_mask: bool,
 ) {
     #[cfg(target_os = "windows")]
     {
-        let _ = win32::apply_windows_effects(window, appearance, suppressed);
+        let _ = win32::apply_windows_effects(window, appearance, suppressed, circular_mask);
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (window, appearance, suppressed);
+        let _ = (window, appearance, suppressed, circular_mask);
     }
 }
 
@@ -210,6 +214,7 @@ mod win32 {
         window: &WebviewWindow,
         appearance: &ResolvedAppearance,
         suppress_acrylic: bool,
+        circular_mask: bool,
     ) -> WindowEffectState {
         let os = windows_version::OsVersion::current();
         let is_win11 = os.build >= 22000;
@@ -224,9 +229,13 @@ mod win32 {
         };
         let hwnd: HWND = raw_hwnd.0 as HWND;
 
+        // Windows 11 DWM SWCA acrylic always blurs the full rectangular HWND (ignoring GDI HRGN).
+        // When `circular_mask` is active (frameless circular analog clock), disable native rectangular
+        // SWCA so zero square blur box appears behind the circular frosted-glass dial.
         let wants_native_acrylic = is_glass_theme(&appearance.theme)
             && appearance.backdrop_mode == BackdropMode::Acrylic
-            && has_swca;
+            && has_swca
+            && !circular_mask;
         let use_native_acrylic = wants_native_acrylic && !suppress_acrylic;
 
         // 1. Always disable Win11 DWMWA_SYSTEMBACKDROP_TYPE so Windows never overrides SWCA
@@ -294,14 +303,18 @@ mod win32 {
             }
         }
 
-        let native_corner_radius_px = match appearance.corner_style {
-            CornerStyle::Square => Some(0),
-            CornerStyle::Rounded => {
-                if wants_native_acrylic {
-                    // Win11 DWMWCP_ROUND clips at 8px; Win10 SWCA has no native rounded clip -> 0px
-                    Some(if is_win11 { 8 } else { 0 })
-                } else {
-                    None
+        let native_corner_radius_px = if circular_mask {
+            None
+        } else {
+            match appearance.corner_style {
+                CornerStyle::Square => Some(0),
+                CornerStyle::Rounded => {
+                    if wants_native_acrylic {
+                        // Win11 DWMWCP_ROUND clips at 8px; Win10 SWCA has no native rounded clip -> 0px
+                        Some(if is_win11 { 8 } else { 0 })
+                    } else {
+                        None
+                    }
                 }
             }
         };
@@ -359,13 +372,23 @@ mod macos {
     pub fn apply_macos_effects(
         window: &WebviewWindow,
         appearance: &ResolvedAppearance,
+        circular_mask: bool,
     ) -> WindowEffectState {
         let _ = clear_vibrancy(window);
         let use_native = is_glass_theme(&appearance.theme)
             && appearance.backdrop_mode == BackdropMode::Acrylic;
-        let radius = match appearance.corner_style {
-            CornerStyle::Square => 0.0,
-            CornerStyle::Rounded => 16.0,
+        let radius = if circular_mask {
+            let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+            window
+                .inner_size()
+                .ok()
+                .map(|sz| (sz.width.min(sz.height) as f64) / scale / 2.0)
+                .unwrap_or(136.0)
+        } else {
+            match appearance.corner_style {
+                CornerStyle::Square => 0.0,
+                CornerStyle::Rounded => 16.0,
+            }
         };
         if use_native {
             let _ = apply_vibrancy(
@@ -376,9 +399,13 @@ mod macos {
             );
         }
         WindowEffectState {
-            native_corner_radius_px: match appearance.corner_style {
-                CornerStyle::Square => Some(0),
-                CornerStyle::Rounded => if use_native { Some(16) } else { None },
+            native_corner_radius_px: if circular_mask {
+                None
+            } else {
+                match appearance.corner_style {
+                    CornerStyle::Square => Some(0),
+                    CornerStyle::Rounded => if use_native { Some(16) } else { None },
+                }
             },
             supports_native_round: true,
         }

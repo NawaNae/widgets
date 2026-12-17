@@ -6,7 +6,9 @@ use tauri::{
 };
 use tauri_plugin_opener::OpenerExt;
 
-use crate::controllers::settings_controller::{resolve_for_widget, SETTINGS_UPDATED_EVENT};
+use crate::controllers::settings_controller::{
+    effective_circular_mask, resolve_for_widget, SETTINGS_UPDATED_EVENT,
+};
 use crate::controllers::AppState;
 use crate::models::{AlarmAlertPayload, AlertActionPayload};
 use crate::services::config_store::persist_suite_config;
@@ -89,7 +91,8 @@ fn reapply_widget_effects(app: &AppHandle, win: &WebviewWindow, widget_id: &str)
     if let Some(st) = app.try_state::<AppState>() {
         if let Ok(cfg) = st.config.try_read() {
             let resolved = resolve_for_widget(&cfg, widget_id);
-            let _ = apply_window_effects(win, &resolved, true);
+            let circular = effective_circular_mask(app, &cfg, widget_id);
+            let _ = apply_window_effects(win, &resolved, true, circular);
             if widget_id == "clock" {
                 let _ = apply_click_through(win, cfg.clock.click_through);
             }
@@ -120,7 +123,7 @@ pub fn ensure_widget_window(app: &AppHandle, widget_id: &str) -> Result<(), Stri
 
     let (min_w, min_h, max_w, max_h) = match desc.id.as_str() {
         "calendar" => (260.0, 280.0, 560.0, 740.0),
-        "clock" => (150.0, 72.0, 760.0, 760.0),
+        "clock" => (180.0, 96.0, 760.0, 760.0),
         _ => (252.0, 128.0, 520.0, 780.0),
     };
 
@@ -147,8 +150,11 @@ pub fn ensure_widget_window(app: &AppHandle, widget_id: &str) -> Result<(), Stri
     let win_clone = win.clone();
     let app_handle = app.clone();
     let id_clone = desc.id.clone();
-    win.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
+    win.on_window_event(move |event| match event {
+        WindowEvent::Resized(_) if id_clone == "clock" => {
+            reapply_widget_effects(&app_handle, &win_clone, &id_clone);
+        }
+        WindowEvent::CloseRequested { api, .. } => {
             let st = app_handle.state::<AppState>();
             let hide = st
                 .config
@@ -162,6 +168,7 @@ pub fn ensure_widget_window(app: &AppHandle, widget_id: &str) -> Result<(), Stri
                 sync_tray_menu_state(&app_handle);
             }
         }
+        _ => {}
     });
 
     record_open_widget(app, &desc.id, true);
@@ -231,7 +238,7 @@ pub fn ensure_settings_center_window(app: &AppHandle) -> Result<(), String> {
     if let Some(st) = app.try_state::<AppState>() {
         if let Ok(cfg) = st.config.try_read() {
             let resolved = resolve_for_widget(&cfg, SETTINGS_CENTER_LABEL);
-            let _ = apply_window_effects(&win, &resolved, false);
+            let _ = apply_window_effects(&win, &resolved, false, false);
         }
     }
 
@@ -258,7 +265,7 @@ pub async fn ensure_alert_popup_window(
         if let Some(st) = app.try_state::<AppState>() {
             if let Ok(cfg) = st.config.try_read() {
                 let resolved = resolve_for_widget(&cfg, ALERT_POPUP_LABEL);
-                let _ = apply_window_effects(&win, &resolved, false);
+                let _ = apply_window_effects(&win, &resolved, false, false);
             }
         }
         let _ = win.set_always_on_top(true);
@@ -291,7 +298,7 @@ pub async fn ensure_alert_popup_window(
     if let Some(st) = app.try_state::<AppState>() {
         if let Ok(cfg) = st.config.try_read() {
             let resolved = resolve_for_widget(&cfg, ALERT_POPUP_LABEL);
-            let _ = apply_window_effects(&win, &resolved, false);
+            let _ = apply_window_effects(&win, &resolved, false, false);
         }
     }
     let _ = win.set_always_on_top(true);

@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { handleDragRegionMouseDown } from '../../controllers/ipc';
   import {
+    DEFAULT_VISIBLE_WEATHER_METRICS,
     resolveAppearance,
     type AppearanceOverrides,
     type GlobalSettings,
+    type WeatherMetricId,
     type WeatherWidgetConfig,
   } from '../../models/settings';
   import AppearanceControls from '../shared/AppearanceControls.svelte';
@@ -32,6 +35,30 @@
     { id: 'calendar', label: '臺灣行事曆' },
     { id: 'clock', label: '桌面時鐘' },
   ] as const;
+
+  const METRIC_OPTIONS: Array<{ id: WeatherMetricId; label: string }> = [
+    { id: 'rain', label: '降雨機率' },
+    { id: 'humidity', label: '濕度' },
+    { id: 'wind', label: '風力陣風' },
+    { id: 'uv', label: '紫外線' },
+    { id: 'sunrise', label: '日出' },
+    { id: 'sunset', label: '日落' },
+    { id: 'feelsLike', label: '體感溫度' },
+  ];
+
+  const activeMetrics = $derived(
+    weatherConfig.visibleMetrics ?? DEFAULT_VISIBLE_WEATHER_METRICS,
+  );
+
+  function toggleMetric(id: WeatherMetricId) {
+    const exists = activeMetrics.includes(id);
+    const next = exists
+      ? activeMetrics.filter((m) => m !== id)
+      : METRIC_OPTIONS.map((o) => o.id).filter(
+          (m) => m === id || activeMetrics.includes(m),
+        );
+    onUpdateWeather({ visibleMetrics: next });
+  }
 
   let showApiKeys = $state(false);
 
@@ -76,7 +103,12 @@
 
 <div class="sheet-backdrop" role="dialog" aria-modal="true" aria-label="天氣小工具設定">
   <div class="sheet-card">
-    <div class="sheet-header">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="sheet-header"
+      data-tauri-drag-region
+      onmousedown={handleDragRegionMouseDown}
+    >
       <span class="t-title">天氣小工具設定</span>
       <button type="button" class="done-btn" onclick={onClose}>完成</button>
     </div>
@@ -206,8 +238,8 @@
 
         <label class="switch-row">
           <div class="row-copy">
-            <span class="row-title">顯示詳細氣象指標</span>
-            <span class="row-sub">降雨機率、濕度、風向陣風與紫外線格</span>
+            <span class="row-title">顯示詳細氣象指標列</span>
+            <span class="row-sub">以精簡分隔框顯示自選指標（可自由開關各項目）</span>
           </div>
           <span class="ios-switch" class:on={weatherConfig.showExtraMetrics}>
             <input
@@ -218,6 +250,26 @@
             <span class="thumb"></span>
           </span>
         </label>
+
+        {#if weatherConfig.showExtraMetrics}
+          <div class="metrics-picker-row">
+            <span class="row-sub">自訂顯示項目（點擊開關）</span>
+            <div class="metric-chips">
+              {#each METRIC_OPTIONS as opt (opt.id)}
+                {@const on = activeMetrics.includes(opt.id)}
+                <button
+                  type="button"
+                  class="metric-chip"
+                  class:on
+                  aria-pressed={on}
+                  onclick={() => toggleMetric(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
 
         <div class="slider-row">
           <div class="slider-top">
@@ -297,6 +349,11 @@
     align-items: center;
     justify-content: space-between;
     padding-bottom: 2px;
+    cursor: grab;
+  }
+
+  .sheet-header:active {
+    cursor: grabbing;
   }
 
   .done-btn {
@@ -411,14 +468,52 @@
   }
 
   .switch-row,
-  .slider-row {
+  .slider-row,
+  .metrics-picker-row {
     padding: 8px 11px;
     border-bottom: 1px solid var(--border-inner);
   }
 
   .switch-row:last-child,
-  .slider-row:last-child {
+  .slider-row:last-child,
+  .metrics-picker-row:last-child {
     border-bottom: none;
+  }
+
+  .metrics-picker-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .metric-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .metric-chip {
+    border: 1px solid var(--border-inner);
+    background: var(--surface-pill);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-micro);
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+  }
+
+  .metric-chip:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
+
+  .metric-chip.on {
+    background: var(--accent-soft);
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
   }
 
   .switch-row {

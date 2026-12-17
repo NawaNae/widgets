@@ -4,6 +4,7 @@
     applyWindowAppearance,
     getActiveAlert,
     getSuiteConfig,
+    handleDragRegionMouseDown,
     listenSuiteEvents,
     respondAlert,
   } from '../../controllers/ipc';
@@ -83,7 +84,8 @@
   <div class="alert-shell" role="alertdialog" aria-modal="true" aria-label={alertData?.title ?? '提醒通知'}>
     <div class="sheen-layer" aria-hidden="true"></div>
 
-    <div class="alert-top" data-tauri-drag-region="deep">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="alert-top" data-tauri-drag-region onmousedown={handleDragRegionMouseDown}>
       <span class="kind-pill" class:reminder={alertData?.kind === 'reminder'}>
         {kindLabel()}
       </span>
@@ -101,7 +103,8 @@
       </button>
     </div>
 
-    <div class="alert-body" data-tauri-drag-region="deep">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="alert-body" data-tauri-drag-region onmousedown={handleDragRegionMouseDown}>
       <div class="ring-icon" class:reminder={alertData?.kind === 'reminder'} aria-hidden="true">
         {#if alertData?.kind === 'timer'}
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

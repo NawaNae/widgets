@@ -89,12 +89,29 @@ export interface ResolvedAppearance {
   hideFromTaskbar: boolean;
 }
 
+export type WeatherMetricId =
+  | 'rain'
+  | 'humidity'
+  | 'wind'
+  | 'uv'
+  | 'sunrise'
+  | 'sunset'
+  | 'feelsLike';
+
+export const DEFAULT_VISIBLE_WEATHER_METRICS: WeatherMetricId[] = [
+  'rain',
+  'humidity',
+  'wind',
+  'uv',
+];
+
 export interface WeatherWidgetConfig {
   county: string;
   township: string;
   refreshMinutes: number;
   useLiveObs: boolean;
   showExtraMetrics: boolean;
+  visibleMetrics: WeatherMetricId[];
   showForecast: boolean;
   showHourlyChart: boolean;
   moenvApiKey: string;
@@ -150,6 +167,8 @@ export interface ClockWidgetConfig {
   showDate: boolean;
   smoothSweep: boolean;
   dialNumerals: 'arabic' | 'roman' | 'minimal';
+  hideAnalogFrame: boolean;
+  useCustomElectronicColor: boolean;
   electronicColor: string;
   fontFamily: string;
   fontSize: number;
@@ -247,6 +266,7 @@ export const DEFAULT_WEATHER_CONFIG: WeatherWidgetConfig = {
   refreshMinutes: 15,
   useLiveObs: true,
   showExtraMetrics: true,
+  visibleMetrics: [...DEFAULT_VISIBLE_WEATHER_METRICS],
   showForecast: true,
   showHourlyChart: false,
   moenvApiKey: '',
@@ -276,6 +296,8 @@ export const DEFAULT_CLOCK_CONFIG: ClockWidgetConfig = {
   showDate: true,
   smoothSweep: true,
   dialNumerals: 'arabic',
+  hideAnalogFrame: true,
+  useCustomElectronicColor: false,
   electronicColor: '#38f2b8',
   fontFamily: 'system',
   fontSize: 48,

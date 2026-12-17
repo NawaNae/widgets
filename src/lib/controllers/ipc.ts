@@ -353,11 +353,17 @@ export async function setClockClickThrough(enabled: boolean): Promise<void> {
   return invoke<void>('set_clock_click_through', { enabled });
 }
 
-export async function applyWindowAppearance(widgetId: string): Promise<WindowEffectState> {
+export async function applyWindowAppearance(
+  widgetId: string,
+  circularMask?: boolean,
+): Promise<WindowEffectState> {
   if (!isTauriRuntime()) {
     return { nativeCornerRadiusPx: null, supportsNativeRound: true };
   }
-  return invoke<WindowEffectState>('apply_window_appearance', { widgetId });
+  return invoke<WindowEffectState>('apply_window_appearance', {
+    widgetId,
+    circularMask: circularMask ?? null,
+  });
 }
 
 export async function setWidgetAlwaysOnTop(widgetId: string, enabled: boolean): Promise<void> {
@@ -537,6 +543,17 @@ export async function startWindowDrag(): Promise<void> {
   } catch {
     // Ignore if drag is interrupted
   }
+}
+
+/**
+ * Reliable window drag handler for headers/sheets where Tauri's `data-tauri-drag-region`
+ * alone does not bubble through child text spans. Ignores clicks on interactive controls.
+ */
+export function handleDragRegionMouseDown(e: MouseEvent): void {
+  if (e.button !== 0) return;
+  const target = e.target as HTMLElement | null;
+  if (target?.closest('button, input, select, textarea, a, label, [role="button"]')) return;
+  void startWindowDrag();
 }
 
 export async function resizeWidgetWindow(width: number, height: number): Promise<void> {

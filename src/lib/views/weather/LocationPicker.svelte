@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { autoDetectLocation, listCounties, listTownships } from '../../controllers/ipc';
+  import {
+    autoDetectLocation,
+    handleDragRegionMouseDown,
+    listCounties,
+    listTownships,
+  } from '../../controllers/ipc';
   import type { TownshipInfo } from '../../models/weather';
 
   interface Props {
@@ -76,7 +81,12 @@
 
 <div class="sheet-backdrop" role="dialog" aria-modal="true" aria-label="選擇臺灣鄉鎮市區">
   <div class="sheet-card">
-    <div class="sheet-header">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="sheet-header"
+      data-tauri-drag-region
+      onmousedown={handleDragRegionMouseDown}
+    >
       <span class="t-title">選擇地區（臺灣 368 鄉鎮）</span>
       <button type="button" class="icon-btn" onclick={onClose} aria-label="關閉">
         <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
@@ -186,6 +196,11 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    cursor: grab;
+  }
+
+  .sheet-header:active {
+    cursor: grabbing;
   }
 
   .search-row {

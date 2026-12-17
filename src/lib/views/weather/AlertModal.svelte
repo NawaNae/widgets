@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { handleDragRegionMouseDown } from '../../controllers/ipc';
   import type { WeatherAlert } from '../../models/weather';
   import { getAlertSvg } from '../../weatherIcons';
 
@@ -44,7 +45,12 @@
 
 <div class="sheet-backdrop" role="dialog" aria-modal="true" aria-label="氣象警特報詳情">
   <div class="sheet-card">
-    <div class="sheet-header">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="sheet-header"
+      data-tauri-drag-region
+      onmousedown={handleDragRegionMouseDown}
+    >
       <div class="sheet-title-group">
         <span class="t-title">氣象警特報</span>
         <span class="t-caption">{locationLabel}</span>
@@ -188,6 +194,11 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    cursor: grab;
+  }
+
+  .sheet-header:active {
+    cursor: grabbing;
   }
 
   .sheet-title-group {

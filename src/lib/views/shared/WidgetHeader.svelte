@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { handleDragRegionMouseDown } from '../../controllers/ipc';
   import type { WeatherAlert } from '../../models/weather';
   import { getAlertSvg } from '../../weatherIcons';
   import HoverDragButton from './HoverDragButton.svelte';
@@ -40,10 +41,13 @@
   let hoveredAlert = $state<WeatherAlert | null>(null);
 </script>
 
-<header class="header" data-tauri-drag-region="deep">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<header class="header" data-tauri-drag-region onmousedown={handleDragRegionMouseDown}>
   <div class="header-left">
     {#if hoverFadeEnabled}
-      <HoverDragButton compact={true} />
+      <span class="hover-reveal-controls">
+        <HoverDragButton compact={true} />
+      </span>
     {/if}
     <button
       type="button"
@@ -111,7 +115,7 @@
     {:else if allActiveAlerts.length > 0}
       <button
         type="button"
-        class="icon-btn national-btn"
+        class="icon-btn national-btn hover-reveal-controls"
         data-hover-keep="true"
         onclick={onOpenAllAlerts}
         title="目前所在地無警特報（全臺現有 {allActiveAlerts.length} 則特報，點擊檢視）"
@@ -124,7 +128,7 @@
       </button>
     {/if}
 
-    <div class="controls">
+    <div class="controls hover-reveal-controls">
       <button
         type="button"
         class="icon-btn"

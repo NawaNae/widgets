@@ -1,6 +1,27 @@
 import type { InteractiveRect } from '../models/settings';
 import { setHoverInteractiveRects } from './ipc';
 
+let cachedBcrIncludesZoom: boolean | null = null;
+
+/**
+ * Chromium 128+ (modern Edge WebView2) returns viewport-scaled coordinates from
+ * `getBoundingClientRect()` that ALREADY include ancestor CSS `zoom`.
+ * Older Chromium (<128) returned unzoomed coordinates. Detect once at runtime so
+ * interactive hit-test rectangles never drift on zoomed widgets (especially near bottom edges).
+ */
+function doesBcrIncludeZoom(): boolean {
+  if (cachedBcrIncludesZoom !== null) return cachedBcrIncludesZoom;
+  if (typeof document === 'undefined' || !document.body) return true;
+  const probe = document.createElement('div');
+  probe.style.cssText =
+    'position:fixed;left:-9999px;top:-9999px;width:100px;height:10px;zoom:2;pointer-events:none;visibility:hidden;';
+  document.body.appendChild(probe);
+  const w = probe.getBoundingClientRect().width;
+  probe.remove();
+  cachedBcrIncludesZoom = w > 150;
+  return cachedBcrIncludesZoom;
+}
+
 /**
  * Collect logical CSS bounding boxes of all `[data-hover-keep]` elements inside `root`
  * so the native Win32 poller keeps buttons and drag handles clickable while letting clicks
@@ -8,26 +29,30 @@ import { setHoverInteractiveRects } from './ipc';
  */
 export function collectHoverKeepRects(root: HTMLElement | null): InteractiveRect[] {
   if (!root) return [];
+  const bcrHasZoom = doesBcrIncludeZoom();
   const nodes = root.querySelectorAll<HTMLElement>('[data-hover-keep]');
   const rects: InteractiveRect[] = [];
   for (const el of nodes) {
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) continue;
-    // Account for CSS `zoom` on ancestor `.widget-shell` if present so coordinates match viewport CSS px
-    let zoom = 1;
-    let cur: HTMLElement | null = el;
-    while (cur && cur !== document.body) {
-      const z = parseFloat(getComputedStyle(cur).zoom || '1');
-      if (Number.isFinite(z) && z > 0 && Math.abs(z - 1) > 0.001) {
-        zoom *= z;
+
+    let scale = 1;
+    if (!bcrHasZoom) {
+      let cur: HTMLElement | null = el;
+      while (cur && cur !== document.body) {
+        const z = parseFloat(getComputedStyle(cur).zoom || '1');
+        if (Number.isFinite(z) && z > 0 && Math.abs(z - 1) > 0.001) {
+          scale *= z;
+        }
+        cur = cur.parentElement;
       }
-      cur = cur.parentElement;
     }
+
     rects.push({
-      x: r.left * zoom,
-      y: r.top * zoom,
-      w: r.width * zoom,
-      h: r.height * zoom,
+      x: r.left * scale,
+      y: r.top * scale,
+      w: r.width * scale,
+      h: r.height * scale,
     });
   }
   return rects;
@@ -66,6 +91,9 @@ export function createHoverZoneReporter(
     });
   };
 
+  const handleScroll = () => schedule();
+  const handleResize = () => schedule();
+
   const root = getRoot();
   if (root && typeof ResizeObserver !== 'undefined') {
     ro = new ResizeObserver(() => schedule());
@@ -73,7 +101,18 @@ export function createHoverZoneReporter(
   }
   if (root && typeof MutationObserver !== 'undefined') {
     mo = new MutationObserver(() => schedule());
-    mo.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'data-hover-keep'] });
+    mo.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class', 'style', 'data-hover-keep'],
+    });
+  }
+  if (root) {
+    root.addEventListener('scroll', handleScroll, true);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', handleResize);
   }
 
   return {
@@ -88,6 +127,10 @@ export function createHoverZoneReporter(
       if (raf !== null) cancelAnimationFrame(raf);
       ro?.disconnect();
       mo?.disconnect();
+      root?.removeEventListener('scroll', handleScroll, true);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', handleResize);
+      }
       void setHoverInteractiveRects([], true);
     },
   };

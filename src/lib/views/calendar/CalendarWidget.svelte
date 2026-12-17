@@ -10,6 +10,7 @@
     getSuiteConfig,
     getTaiwanCalendarYear,
     getVisibleWidgets,
+    handleDragRegionMouseDown,
     hideToTray,
     isTauriRuntime,
     listenSuiteEvents,
@@ -73,6 +74,7 @@
   let yearCache = $state<Record<number, CalendarYearData>>({});
   let loading = $state(false);
   let showSettings = $state(false);
+  let isHovering = $state(false);
   let hoverFaded = $state(false);
   let visibleWidgets = $state<string[]>(['calendar']);
 
@@ -126,6 +128,7 @@
     void isCurrentMonth;
     void hasEnabledSubs;
     void selectedIso;
+    void hoverFaded;
     hoverReporter?.sync(paused);
     if (!appearance.hoverFadeEnabled) {
       hoverFaded = false;
@@ -773,14 +776,17 @@
   <div
     bind:this={shellEl}
     class="widget-shell"
+    class:controls-visible={isHovering || hoverFaded}
     class:hover-faded={appearance.hoverFadeEnabled && hoverFaded && !showSettings && !reminderFormOpen}
     style="zoom: {effectiveUiScale()}; {inBrowserPreview ? `width: ${BASE_WIDTH}px; height: ${computeTargetHeight()}px;` : ''}"
     onmouseenter={() => {
+      isHovering = true;
       if (inBrowserPreview && appearance.hoverFadeEnabled && !showSettings) {
         hoverFaded = true;
       }
     }}
     onmouseleave={() => {
+      isHovering = false;
       if (inBrowserPreview) {
         hoverFaded = false;
       }
@@ -789,10 +795,12 @@
     <div class="sheen-layer" aria-hidden="true"></div>
 
     <!-- Top Chrome Bar: Year + ROC Pill | Sync + Pin + Settings + Hide -->
-    <header class="cal-header glow-scope" data-tauri-drag-region="deep">
+    <header class="cal-header glow-scope" data-tauri-drag-region onmousedown={handleDragRegionMouseDown}>
       <div class="cal-header-left">
         {#if appearance.hoverFadeEnabled}
-          <HoverDragButton compact={true} />
+          <span class="hover-reveal-controls">
+            <HoverDragButton compact={true} />
+          </span>
         {/if}
         <div class="year-title-group hover-fade-layer">
           <span class="year-main t-num">{viewYear}年</span>
@@ -802,7 +810,7 @@
         </div>
       </div>
 
-      <div class="header-actions">
+      <div class="header-actions hover-reveal-controls">
         {#if hasEnabledSubs}
           <button
             type="button"
@@ -870,57 +878,62 @@
       </div>
     </header>
 
-    <!-- Month Navigation Row: < 5月 >    [本月] -->
+    <!-- Month Navigation Row: 12月    < > [本月] -->
     <div
       bind:this={monthNavEl}
       class="month-nav-bar glow-scope"
-      data-tauri-drag-region="deep"
+      data-tauri-drag-region
+      onmousedown={handleDragRegionMouseDown}
     >
-      <div class="month-stepper">
+      <span class="month-label t-num hover-fade-layer">{viewMonth + 1}月</span>
+
+      <div class="month-nav-controls">
+        <div class="month-stepper hover-reveal-controls">
+          <button
+            type="button"
+            class="step-btn"
+            data-hover-keep="true"
+            onclick={() => void navigateMonth(-1)}
+            title="上個月（也可使用滑鼠滾輪翻頁）"
+            aria-label="上個月"
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            class="step-btn"
+            data-hover-keep="true"
+            onclick={() => void navigateMonth(1)}
+            title="下個月（也可使用滑鼠滾輪翻頁）"
+            aria-label="下個月"
+          >
+            ›
+          </button>
+        </div>
+
         <button
           type="button"
-          class="step-btn"
+          class="this-month-btn"
+          class:away={!isCurrentMonth}
+          class:hover-reveal-controls={isCurrentMonth}
           data-hover-keep="true"
-          onclick={() => void navigateMonth(-1)}
-          title="上個月（也可使用滑鼠滾輪翻頁）"
-          aria-label="上個月"
+          onclick={() => void jumpToToday()}
+          title="切回本月與今天"
         >
-          ‹
-        </button>
-        <span class="month-label t-num hover-fade-layer">{viewMonth + 1}月</span>
-        <button
-          type="button"
-          class="step-btn"
-          data-hover-keep="true"
-          onclick={() => void navigateMonth(1)}
-          title="下個月（也可使用滑鼠滾輪翻頁）"
-          aria-label="下個月"
-        >
-          ›
+          本月
         </button>
       </div>
-
-      <button
-        type="button"
-        class="this-month-btn"
-        class:away={!isCurrentMonth}
-        data-hover-keep="true"
-        onclick={() => void jumpToToday()}
-        title="切回本月與今天"
-      >
-        本月
-      </button>
     </div>
 
-    <div bind:this={calBodyEl} class="cal-body glow-scope hover-fade-layer">
+    <div bind:this={calBodyEl} class="cal-body glow-scope">
       <div class="content-measure" bind:this={contentMeasureEl}>
-        <div class="week-row" data-tauri-drag-region="deep">
+        <div class="week-row hover-fade-layer" data-tauri-drag-region onmousedown={handleDragRegionMouseDown}>
           {#each weekdaysHeader as wk}
             <span class="wk-cell" class:weekend={wk.weekend}>{wk.label}</span>
           {/each}
         </div>
 
-        <div class="days-grid" role="grid" aria-label="{viewYear}年{viewMonth + 1}月日曆">
+        <div class="days-grid hover-fade-layer" role="grid" aria-label="{viewYear}年{viewMonth + 1}月日曆">
           {#each monthCells() as cell (cell.iso)}
             <button
               type="button"
@@ -951,8 +964,8 @@
 
         {#if calConfig.showHolidayPanel || reminderFormOpen || selectedReminders.length > 0 || selectedSyncedEvents.length > 0}
           <div class="holiday-strip card-surface">
-            <div class="sel-row" data-tauri-drag-region="deep">
-              <div class="sel-left">
+            <div class="sel-row" data-tauri-drag-region onmousedown={handleDragRegionMouseDown}>
+              <div class="sel-left hover-fade-layer">
                 <span class="sel-date t-num">{selectedDayDetail().display}</span>
                 {#if selectedDayDetail().isMakeup}
                   <span class="sel-badge makeup">補行上班</span>
@@ -968,6 +981,7 @@
               <button
                 type="button"
                 class="add-rem-btn"
+                class:hover-reveal-controls={!reminderFormOpen}
                 data-hover-keep="true"
                 onclick={toggleReminderForm}
                 title="於此日期新增提醒或行程"
@@ -1099,7 +1113,7 @@
 
             {#if calConfig.showHolidayPanel && nextHolidayInfo()}
               {@const next = nextHolidayInfo()!}
-              <div class="countdown-row t-caption" data-tauri-drag-region="deep">
+              <div class="countdown-row t-caption hover-fade-layer" data-tauri-drag-region onmousedown={handleDragRegionMouseDown}>
                 <span class="cd-label">下個國定假日</span>
                 <span class="cd-val t-num">
                   <strong>{next.name}</strong>
@@ -1112,7 +1126,8 @@
       </div>
     </div>
 
-    <footer class="cal-footer glow-scope hover-fade-layer" bind:this={footerEl} data-tauri-drag-region="deep">
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <footer class="cal-footer glow-scope hover-fade-layer" bind:this={footerEl} data-tauri-drag-region onmousedown={handleDragRegionMouseDown}>
       <span class="t-caption">
         {#if loading}
           更新臺灣行事曆中...
@@ -1124,7 +1139,7 @@
           臺灣行事曆
         {/if}
       </span>
-      <span class="t-caption t-num holiday-count">本月紅字 {monthHolidayCount()} 天</span>
+      <span class="t-caption t-num holiday-count">本月假日 {monthHolidayCount()} 天</span>
     </footer>
 
     {#if showSettings}
@@ -1262,10 +1277,16 @@
     cursor: grab;
   }
 
+  .month-nav-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
   .month-stepper {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
   }
 
   .step-btn {
@@ -1298,8 +1319,7 @@
   }
 
   .month-label {
-    min-width: 42px;
-    text-align: center;
+    text-align: left;
     font-family: var(--font-display);
     font-size: calc(1.08rem * var(--font-scale));
     font-weight: 700;
@@ -1413,7 +1433,17 @@
   }
 
   .day-cell.outside {
-    opacity: 0.34;
+    opacity: 0.28;
+  }
+
+  .day-cell.outside.named-holiday {
+    background: color-mix(in srgb, var(--calendar-holiday) 7%, transparent);
+    border-color: transparent;
+  }
+
+  .day-cell.outside.holiday .day-num,
+  .day-cell.outside .day-tag {
+    opacity: 0.78;
   }
 
   .day-cell.holiday .day-num {
