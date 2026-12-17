@@ -1,10 +1,12 @@
-//! GitHub Releases update checker & AV-friendly verified updater service.
+//! GitHub Releases update checker & AV-friendly verified multi-platform updater service.
 //!
 //! Anti-virus / Windows Defender hygiene:
 //! - Never spawns `cmd.exe`, `.bat`, `.vbs`, or PowerShell dropper scripts.
 //! - Never calls `taskkill` or modifies a running binary in-place.
 //! - Downloads strictly over HTTPS to `LocalAppData/TaiwanWeatherWidget/updates/<version>/`.
 //! - Verifies SHA-256 digest (from GitHub asset digest or `SHA256SUMS.txt`) before applying.
+//! - Automatically matches release assets to the running OS (`windows` / `macos` / `linux`)
+//!   and CPU architecture (`x86_64` / `aarch64` / `x86`).
 //! - Prefers standard Windows Installer (`msiexec /i <file> /passive`) when installed via MSI,
 //!   or uses NTFS same-volume atomic rename (`app.exe` -> `app.exe.old`, `new.exe` -> `app.exe`)
 //!   followed by direct `Command::new(&current_exe)` relaunch for portable `.exe` deployments.
@@ -149,7 +151,7 @@ struct GhRelease {
     assets: Vec<GhAsset>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct GhAsset {
     name: String,
     browser_download_url: String,
@@ -181,18 +183,106 @@ fn sanitize_repo_slug(repo: &str) -> Result<String, String> {
     Ok(format!("{}/{}", owner, name))
 }
 
-fn classify_windows_asset(name: &str) -> Option<&'static str> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AssetArch {
+    X64,
+    Arm64,
+    X86,
+    Universal,
+    Unknown,
+}
+
+fn detect_asset_arch(name: &str) -> AssetArch {
     let lower = name.to_ascii_lowercase();
-    if lower.ends_with(".msi") {
-        return Some("msi");
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    if tokens.contains(&"universal") {
+        return AssetArch::Universal;
     }
-    if lower.ends_with(".exe") {
-        if lower.contains("setup") || lower.contains("installer") || lower.contains("nsis") {
-            return Some("installer-exe");
+    if tokens.contains(&"arm64") || tokens.contains(&"aarch64") {
+        return AssetArch::Arm64;
+    }
+    if lower.contains("x86_64")
+        || tokens.contains(&"x64")
+        || tokens.contains(&"amd64")
+        || tokens.contains(&"x8664")
+    {
+        return AssetArch::X64;
+    }
+    if tokens.contains(&"x86")
+        || tokens.contains(&"i686")
+        || tokens.contains(&"i386")
+        || tokens.contains(&"win32")
+        || tokens.contains(&"ia32")
+    {
+        return AssetArch::X86;
+    }
+    AssetArch::Unknown
+}
+
+fn arch_matches_target(asset_arch: AssetArch, target_os: &str, target_arch: &str) -> Option<i32> {
+    match (target_arch, asset_arch) {
+        ("x86_64", AssetArch::X64) => Some(30),
+        ("aarch64", AssetArch::Arm64) => Some(30),
+        ("x86", AssetArch::X86) => Some(30),
+        ("x86_64" | "aarch64", AssetArch::Universal) if target_os == "macos" => Some(25),
+        // Legacy/unlabelled asset fallback only for x86_64
+        ("x86_64", AssetArch::Unknown) => Some(5),
+        _ => None,
+    }
+}
+
+fn classify_asset_for_os(name: &str, target_os: &str) -> Option<&'static str> {
+    let lower = name.to_ascii_lowercase();
+    if lower == "sha256sums.txt" || lower.ends_with(".sha256") || lower.ends_with(".sig") {
+        return None;
+    }
+
+    match target_os {
+        "windows" => {
+            if lower.ends_with(".msi") {
+                Some("msi")
+            } else if lower.ends_with(".exe") {
+                if lower.contains("setup") || lower.contains("installer") || lower.contains("nsis") {
+                    Some("installer-exe")
+                } else {
+                    Some("portable-exe")
+                }
+            } else {
+                None
+            }
         }
-        return Some("portable-exe");
+        "macos" => {
+            if lower.ends_with(".dmg") {
+                Some("dmg")
+            } else if lower.ends_with(".app.tar.gz") {
+                Some("app-archive")
+            } else {
+                None
+            }
+        }
+        "linux" => {
+            if lower.ends_with(".appimage") {
+                Some("appimage")
+            } else if lower.ends_with(".deb") {
+                Some("deb")
+            } else if lower.ends_with(".rpm") {
+                Some("rpm")
+            } else if lower.contains("linux")
+                && !lower.ends_with(".tar.gz")
+                && !lower.ends_with(".zip")
+                && !lower.ends_with(".txt")
+            {
+                Some("portable-linux")
+            } else {
+                None
+            }
+        }
+        _ => None,
     }
-    None
 }
 
 fn is_installed_in_program_files(exe_path: &Path) -> bool {
@@ -200,30 +290,38 @@ fn is_installed_in_program_files(exe_path: &Path) -> bool {
     lower.contains("\\program files\\") || lower.contains("\\program files (x86)\\")
 }
 
-fn select_best_asset(
+fn select_best_asset_for_target(
     assets: &[GhAsset],
     sums: &HashMap<String, String>,
+    target_os: &str,
+    target_arch: &str,
+    prefer_installer: bool,
 ) -> Option<ReleaseAssetInfo> {
-    let prefer_installer = std::env::current_exe()
-        .ok()
-        .map(|p| is_installed_in_program_files(&p))
-        .unwrap_or(false);
-
     let mut candidates: Vec<(&GhAsset, &'static str, i32)> = Vec::new();
     for a in assets {
-        let Some(kind) = classify_windows_asset(&a.name) else {
+        let Some(kind) = classify_asset_for_os(&a.name, target_os) else {
             continue;
         };
-        let priority = match (prefer_installer, kind) {
-            (true, "msi") => 100,
-            (true, "installer-exe") => 80,
-            (true, "portable-exe") => 40,
-            (false, "portable-exe") => 100,
-            (false, "msi") => 85,
-            (false, "installer-exe") => 70,
+        let asset_arch = detect_asset_arch(&a.name);
+        let Some(arch_bonus) = arch_matches_target(asset_arch, target_os, target_arch) else {
+            continue;
+        };
+        let kind_priority = match (target_os, prefer_installer, kind) {
+            ("windows", true, "msi") => 100,
+            ("windows", true, "installer-exe") => 80,
+            ("windows", true, "portable-exe") => 40,
+            ("windows", false, "portable-exe") => 100,
+            ("windows", false, "msi") => 85,
+            ("windows", false, "installer-exe") => 70,
+            ("macos", _, "dmg") => 100,
+            ("macos", _, "app-archive") => 70,
+            ("linux", _, "appimage") => 100,
+            ("linux", _, "deb") => 85,
+            ("linux", _, "rpm") => 70,
+            ("linux", _, "portable-linux") => 50,
             _ => 10,
         };
-        candidates.push((a, kind, priority));
+        candidates.push((a, kind, kind_priority + arch_bonus));
     }
 
     candidates.sort_by(|a, b| b.2.cmp(&a.2));
@@ -240,11 +338,28 @@ fn select_best_asset(
     })
 }
 
+fn select_best_asset(
+    assets: &[GhAsset],
+    sums: &HashMap<String, String>,
+) -> Option<ReleaseAssetInfo> {
+    let prefer_installer = std::env::current_exe()
+        .ok()
+        .map(|p| is_installed_in_program_files(&p))
+        .unwrap_or(false);
+    select_best_asset_for_target(
+        assets,
+        sums,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        prefer_installer,
+    )
+}
+
 pub fn current_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-/// Remove any leftover `*.exe.old` binary from a prior NTFS atomic-rename self-update.
+/// Remove any leftover `*.exe.old` / `*.old` binary from a prior atomic-rename self-update.
 pub fn cleanup_previous_update_artifacts() {
     if let Ok(exe) = std::env::current_exe() {
         let old_path = exe.with_extension("exe.old");
@@ -358,8 +473,12 @@ pub async fn check_github_release(
         .is_some();
 
     let install_strategy = match asset.as_ref().map(|a| a.asset_kind.as_str()) {
-        Some("msi") | Some("installer-exe") => "msi-installer".to_string(),
-        Some("portable-exe") => "atomic-replace".to_string(),
+        Some("msi") | Some("installer-exe") | Some("dmg") | Some("deb") | Some("rpm") => {
+            "msi-installer".to_string()
+        }
+        Some("portable-exe") | Some("appimage") | Some("portable-linux") => {
+            "atomic-replace".to_string()
+        }
         _ => "manual-browser".to_string(),
     };
 
@@ -402,8 +521,11 @@ pub async fn download_and_apply_update(
     let Some(asset) = check.asset.as_ref() else {
         return Ok(UpdateApplyResult {
             status: "manual-required".to_string(),
-            message: "此 Release 未包含 Windows 執行檔或安裝程式，請前往 GitHub 頁面手動下載。"
-                .to_string(),
+            message: format!(
+                "此 Release 未包含對應目前系統（{}/{}）的安裝檔或執行檔，請前往 GitHub 頁面手動下載。",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            ),
             restart_required: false,
             file_path: None,
             verified_sha256: None,
@@ -493,6 +615,51 @@ pub async fn download_and_apply_update(
         });
     }
 
+    #[cfg(target_os = "macos")]
+    if asset.asset_kind == "dmg" || asset.asset_kind == "app-archive" {
+        Command::new("open")
+            .arg(&download_path)
+            .spawn()
+            .map_err(|e| format!("開啟 macOS 更新檔失敗: {}", e))?;
+        return Ok(UpdateApplyResult {
+            status: "installer-launched".to_string(),
+            message: format!(
+                "已通過 SHA-256 驗證並掛載 v{} 映像檔，請拖曳至 Applications 完成更新。",
+                check.latest_version
+            ),
+            restart_required: false,
+            file_path: Some(download_path.to_string_lossy().to_string()),
+            verified_sha256: Some(computed_sha),
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    if matches!(
+        asset.asset_kind.as_str(),
+        "appimage" | "deb" | "rpm" | "portable-linux"
+    ) {
+        if asset.asset_kind == "appimage" || asset.asset_kind == "portable-linux" {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = fs::metadata(&download_path) {
+                let mut perms = meta.permissions();
+                perms.set_mode(0o755);
+                let _ = fs::set_permissions(&download_path, perms);
+            }
+        }
+        let _ = Command::new("xdg-open").arg(&dir).spawn();
+        return Ok(UpdateApplyResult {
+            status: "installer-launched".to_string(),
+            message: format!(
+                "已通過 SHA-256 驗證並下載 v{} 更新檔至 {}。",
+                check.latest_version,
+                download_path.display()
+            ),
+            restart_required: false,
+            file_path: Some(download_path.to_string_lossy().to_string()),
+            verified_sha256: Some(computed_sha),
+        });
+    }
+
     // Portable `.exe` clean update via Windows NTFS atomic rename (zero shell/batch scripts)
     let current_exe = std::env::current_exe()
         .map_err(|e| format!("無法取得目前執行檔路徑: {}", e))?;
@@ -555,6 +722,15 @@ pub async fn download_and_apply_update(
 mod tests {
     use super::*;
 
+    fn mk_asset(name: &str) -> GhAsset {
+        GhAsset {
+            name: name.to_string(),
+            browser_download_url: format!("https://github.com/NawaNae/widgets/releases/download/v0.2.0/{}", name),
+            size: 1024,
+            digest: None,
+        }
+    }
+
     #[test]
     fn compares_semver_versions_accurately() {
         assert!(is_newer_version("0.1.0", "0.2.0"));
@@ -572,18 +748,57 @@ mod tests {
     fn parses_sha256_sums_manifest() {
         let sample = "\
 # Release checksums
-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  TaiwanWidgetSuite-v0.2.0-windows-x64.exe
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  TaiwanWidgetSuite-0.2.0-windows-x64.exe
 abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *dist/TaiwanWeatherWidget_0.2.0_x64.msi
 ";
         let map = parse_sha256_sums(sample);
         assert_eq!(
-            map.get("taiwanwidgetsuite-v0.2.0-windows-x64.exe").map(String::as_str),
+            map.get("taiwanwidgetsuite-0.2.0-windows-x64.exe").map(String::as_str),
             Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
         );
         assert_eq!(
             map.get("taiwanweatherwidget_0.2.0_x64.msi").map(String::as_str),
             Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
         );
+    }
+
+    #[test]
+    fn selects_exact_os_and_arch_assets() {
+        let assets = vec![
+            mk_asset("TaiwanWidgetSuite-0.2.0-windows-x64.exe"),
+            mk_asset("TaiwanWidgetSuite-0.2.0-windows-arm64.exe"),
+            mk_asset("TaiwanWidgetSuite-0.2.0-windows-x86.exe"),
+            mk_asset("TaiwanWeatherWidget_0.2.0_x64_en-US.msi"),
+            mk_asset("TaiwanWeatherWidget_0.2.0_arm64_en-US.msi"),
+            mk_asset("TaiwanWeatherWidget_0.2.0_x86_en-US.msi"),
+            mk_asset("TaiwanWeatherWidget_0.2.0_aarch64.dmg"),
+            mk_asset("TaiwanWeatherWidget_0.2.0_x64.dmg"),
+            mk_asset("TaiwanWeatherWidget_0.2.0_amd64.AppImage"),
+            mk_asset("TaiwanWeatherWidget_0.2.0_aarch64.AppImage"),
+            mk_asset("TaiwanWeatherWidget_0.2.0_arm64.deb"),
+        ];
+        let sums = HashMap::new();
+
+        let win_x64 = select_best_asset_for_target(&assets, &sums, "windows", "x86_64", false).unwrap();
+        assert_eq!(win_x64.name, "TaiwanWidgetSuite-0.2.0-windows-x64.exe");
+
+        let win_arm64 = select_best_asset_for_target(&assets, &sums, "windows", "aarch64", true).unwrap();
+        assert_eq!(win_arm64.name, "TaiwanWeatherWidget_0.2.0_arm64_en-US.msi");
+
+        let win_x86 = select_best_asset_for_target(&assets, &sums, "windows", "x86", false).unwrap();
+        assert_eq!(win_x86.name, "TaiwanWidgetSuite-0.2.0-windows-x86.exe");
+
+        let mac_arm = select_best_asset_for_target(&assets, &sums, "macos", "aarch64", false).unwrap();
+        assert_eq!(mac_arm.name, "TaiwanWeatherWidget_0.2.0_aarch64.dmg");
+
+        let mac_x64 = select_best_asset_for_target(&assets, &sums, "macos", "x86_64", false).unwrap();
+        assert_eq!(mac_x64.name, "TaiwanWeatherWidget_0.2.0_x64.dmg");
+
+        let lin_x64 = select_best_asset_for_target(&assets, &sums, "linux", "x86_64", false).unwrap();
+        assert_eq!(lin_x64.name, "TaiwanWeatherWidget_0.2.0_amd64.AppImage");
+
+        let lin_arm = select_best_asset_for_target(&assets, &sums, "linux", "aarch64", false).unwrap();
+        assert_eq!(lin_arm.name, "TaiwanWeatherWidget_0.2.0_aarch64.AppImage");
     }
 
     #[test]

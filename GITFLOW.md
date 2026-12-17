@@ -105,15 +105,16 @@ git push origin v0.2.0
 > **Hotfix 流程**與上述相同，差別僅在於分支從 `main` 切出（`git checkout -b hotfix/v0.2.1 main`），修復並同步三處 patch 版號後，同樣 `--no-ff` 合併回 `main`（打 annotated tag `v0.2.1`）與 `develop`。
 
 ### Step 4：GitHub Actions 自動建置與發佈
-當 `v*.*.*` Tag 推送至 https://github.com/NawaNae/widgets 後，[`.github/workflows/release.yml`](./.github/workflows/release.yml) 會自動在 `windows-latest` 執行：
+當 `v*.*.*` Tag 推送至 https://github.com/NawaNae/widgets 後，[`.github/workflows/release.yml`](./.github/workflows/release.yml) 會自動執行三階段多平台發佈管線：
 
-1. **版號一致性驗證**：確認 Tag 版號與 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 完全一致。
-2. **完整驗證門檻**：執行 `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm build` 與 `cargo test --manifest-path src-tauri/Cargo.toml`。
-3. **產物建置**：
-   - 單檔可攜執行檔：`TaiwanWidgetSuite-<VERSION>-windows-x64.exe`（由 `cargo build --release` 產出之 `taiwan-weather-widget.exe` 重新命名，保證必定產出）。
-   - 標準 Windows 安裝檔：透過 `pnpm tauri build --bundles msi,nsis` 產出 `.msi` 與 `-setup.exe`。
-4. **雜湊校驗清單**：以 PowerShell `Get-FileHash -Algorithm SHA256` 產生小寫標準格式之 `SHA256SUMS.txt`（`<sha256>  <filename>`）。
-5. **發佈 GitHub Release**：自動建立對應 Tag 的 Release、附加所有安裝檔 / 可攜 EXE / `SHA256SUMS.txt`、產生 Release Notes，並在版號含 `-` 時自動設為 Pre-release。
+1. **`verify`（版號與前端驗證）**：確認 Tag 版號與 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 完全一致，並通過 `pnpm check` 與 `pnpm build`。
+2. **`build`（7 組多平台平行建置矩陣）**：
+   - **Windows**：`x64`（`windows-latest`）、`arm64`（`windows-11-arm`）、`x86`（`i686-pc-windows-msvc`）→ 產出各架構單檔可攜 `.exe` 與 `.msi` / `-setup.exe`。
+   - **macOS**：`arm64`（Apple Silicon `aarch64-apple-darwin`）、`x64`（Intel `x86_64-apple-darwin`）→ 產出 `.dmg` 與 `.app.tar.gz`。（註：Apple 自 macOS 10.15 起已移除 32-bit x86 支援。）
+   - **Linux**：`x64`（`ubuntu-22.04`）、`arm64`（`ubuntu-22.04-arm`）→ 產出 `.AppImage`、`.deb`、`.rpm` 與獨立執行檔。
+3. **`publish-release`（統一雜湊校驗與發佈）**：彙整所有平台產物，產生單一標準小寫格式之 `SHA256SUMS.txt`（`<sha256>  <filename>`），自動建立 GitHub Release、附上所有產物與 Release Notes，並在版號含 `-` 時自動標記為 Pre-release。
+
+> **重要提醒**：首次新增或修改 Workflow 後，請依 Step 3 分開執行 `git push origin main develop` 再執行 `git push origin vX.Y.Z`，確保 Tag 推送事件確實觸發 Actions。
 
 ---
 

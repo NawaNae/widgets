@@ -9,6 +9,7 @@ use tauri::WebviewWindow;
 
 use crate::models::{BackdropMode, ResolvedAppearance, WindowEffectState};
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn is_glass_theme(theme: &str) -> bool {
     matches!(theme, "win11-acrylic" | "macos-vibrancy" | "win7-aero")
 }

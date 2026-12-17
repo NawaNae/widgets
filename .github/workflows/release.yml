@@ -1,4 +1,4 @@
-name: Release Windows
+name: Release Multi-Platform
 
 on:
   push:
@@ -10,40 +10,19 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
-    name: Build & Publish Windows Release
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
-
+  verify:
+    name: Verify Version & Frontend
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      is_prerelease: ${{ steps.version.outputs.is_prerelease }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Setup Rust stable (MSVC)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: 'src-tauri -> target'
-
       - name: Verify manifest versions and resolve release version
         id: version
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
 
@@ -57,8 +36,8 @@ jobs:
             throw 'Failed to parse [package] version from src-tauri/Cargo.toml'
           }
 
-          Write-Host "package.json:            $pkgVersion"
-          Write-Host "src-tauri/Cargo.toml:    $cargoVersion"
+          Write-Host "package.json:              $pkgVersion"
+          Write-Host "src-tauri/Cargo.toml:      $cargoVersion"
           Write-Host "src-tauri/tauri.conf.json: $tauriVersion"
 
           if (($pkgVersion -ne $cargoVersion) -or ($pkgVersion -ne $tauriVersion)) {
@@ -67,7 +46,7 @@ jobs:
 
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
-            Write-Host "Git tag version:         $tagVersion"
+            Write-Host "Git tag version:           $tagVersion"
             if ($tagVersion -ne $pkgVersion) {
               throw "Git tag version ($tagVersion) does not match manifest version ($pkgVersion)"
             }
@@ -80,81 +59,277 @@ jobs:
           "version=$resolvedVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "is_prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
 
-      - name: Run frontend type check and build
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies & run frontend check
         run: |
+          pnpm install --frozen-lockfile
           pnpm check
           pnpm build
 
+  build:
+    name: Build (${{ matrix.platform }})
+    needs: verify
+    fail-fast: false
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - platform: windows-x64
+            os_kind: windows
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            run_tests: true
+            bundles: msi,nsis
+          - platform: windows-arm64
+            os_kind: windows
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            run_tests: true
+            bundles: msi,nsis
+          - platform: windows-x86
+            os_kind: windows
+            runner: windows-latest
+            target: i686-pc-windows-msvc
+            run_tests: true
+            bundles: msi,nsis
+          - platform: macos-arm64
+            os_kind: macos
+            runner: macos-latest
+            target: aarch64-apple-darwin
+            run_tests: true
+            bundles: dmg,app
+          - platform: macos-x64
+            os_kind: macos
+            runner: macos-latest
+            target: x86_64-apple-darwin
+            run_tests: false
+            bundles: dmg,app
+          - platform: linux-x64
+            os_kind: linux
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            run_tests: true
+            bundles: deb,rpm,appimage
+          - platform: linux-arm64
+            os_kind: linux
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            run_tests: true
+            bundles: deb,rpm,appimage
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri system dependencies
+        if: matrix.os_kind == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            rpm
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust stable (${{ matrix.target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+          key: ${{ matrix.platform }}
+
+      - name: Install frontend dependencies & build dist
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
       - name: Run Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        if: matrix.run_tests == true
+        run: cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
 
-      - name: Build standalone release executable
-        run: cargo build --release --manifest-path src-tauri/Cargo.toml
+      - name: Build standalone release binary
+        run: cargo build --release --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
 
-      - name: Build Tauri Windows installers (MSI & NSIS)
+      - name: Build Tauri platform bundles (Windows)
+        if: matrix.os_kind == 'windows'
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          pnpm tauri build --bundles msi,nsis
+          pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
           if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Tauri bundler exited with code $LASTEXITCODE; continuing with standalone executable."
+            Write-Warning "Tauri bundler exited with code $LASTEXITCODE on ${{ matrix.platform }}; continuing with standalone binary."
           }
 
-      - name: Collect release artifacts and generate SHA256SUMS.txt
+      - name: Build Tauri platform bundles (macOS / Linux)
+        if: matrix.os_kind != 'windows'
         env:
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} || \
+            echo "::warning::Tauri bundler failed on ${{ matrix.platform }}; continuing with standalone binary."
+
+      - name: Collect Windows artifacts
+        if: matrix.os_kind == 'windows'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+          PLATFORM_TAG: ${{ matrix.platform }}
+          TARGET_TRIPLE: ${{ matrix.target }}
         run: |
           $ErrorActionPreference = 'Stop'
-
-          $outDir = Join-Path $PWD 'release-artifacts'
+          $outDir = Join-Path $PWD 'stage-artifacts'
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-          $standaloneSrc = 'src-tauri/target/release/taiwan-weather-widget.exe'
+          $targetRelease = "src-tauri/target/$env:TARGET_TRIPLE/release"
+          $standaloneSrc = Join-Path $targetRelease 'taiwan-weather-widget.exe'
           if (-not (Test-Path $standaloneSrc)) {
             throw "Standalone binary not found at $standaloneSrc"
           }
+          Copy-Item -Path $standaloneSrc -Destination (Join-Path $outDir "TaiwanWidgetSuite-$env:RELEASE_VERSION-$env:PLATFORM_TAG.exe") -Force
 
-          $standaloneName = "TaiwanWidgetSuite-$env:RELEASE_VERSION-windows-x64.exe"
-          Copy-Item -Path $standaloneSrc -Destination (Join-Path $outDir $standaloneName) -Force
-
-          $msiDir = 'src-tauri/target/release/bundle/msi'
+          $msiDir = Join-Path $targetRelease 'bundle/msi'
           if (Test-Path $msiDir) {
             Get-ChildItem -Path $msiDir -Filter '*.msi' -File | ForEach-Object {
               Copy-Item -Path $_.FullName -Destination (Join-Path $outDir $_.Name) -Force
             }
           }
 
-          $nsisDir = 'src-tauri/target/release/bundle/nsis'
+          $nsisDir = Join-Path $targetRelease 'bundle/nsis'
           if (Test-Path $nsisDir) {
             Get-ChildItem -Path $nsisDir -Filter '*-setup.exe' -File | ForEach-Object {
               Copy-Item -Path $_.FullName -Destination (Join-Path $outDir $_.Name) -Force
             }
           }
 
-          $artifactFiles = Get-ChildItem -Path $outDir -File | Sort-Object Name
-          $checksumLines = foreach ($file in $artifactFiles) {
-            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($file.Name)"
-          }
-
-          $checksumPath = Join-Path $outDir 'SHA256SUMS.txt'
-          [System.IO.File]::WriteAllText(
-            $checksumPath,
-            ($checksumLines -join "`n") + "`n",
-            [System.Text.UTF8Encoding]::new($false)
-          )
-
-          Write-Host 'Collected release artifacts:'
           Get-ChildItem -Path $outDir -File | Select-Object Name, Length | Format-Table -AutoSize
-          Write-Host 'SHA256SUMS.txt:'
-          Get-Content -Path $checksumPath
 
-      - name: Upload workflow build artifacts
+      - name: Collect macOS artifacts
+        if: matrix.os_kind == 'macos'
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+          PLATFORM_TAG: ${{ matrix.platform }}
+          TARGET_TRIPLE: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="$PWD/stage-artifacts"
+          mkdir -p "$OUT_DIR"
+          TARGET_RELEASE="src-tauri/target/${TARGET_TRIPLE}/release"
+
+          if [ -d "${TARGET_RELEASE}/bundle/dmg" ]; then
+            for f in "${TARGET_RELEASE}/bundle/dmg/"*.dmg; do
+              [ -f "$f" ] && cp "$f" "$OUT_DIR/"
+            done
+          fi
+
+          if [ -d "${TARGET_RELEASE}/bundle/macos" ]; then
+            for app in "${TARGET_RELEASE}/bundle/macos/"*.app; do
+              if [ -d "$app" ]; then
+                tar -czf "${OUT_DIR}/TaiwanWidgetSuite-${RELEASE_VERSION}-${PLATFORM_TAG}.app.tar.gz" \
+                  -C "${TARGET_RELEASE}/bundle/macos" "$(basename "$app")"
+              fi
+            done
+          fi
+
+          # Always ensure at least a standalone binary tarball if bundler failed
+          if [ -z "$(ls -A "$OUT_DIR")" ] && [ -f "${TARGET_RELEASE}/taiwan-weather-widget" ]; then
+            cp "${TARGET_RELEASE}/taiwan-weather-widget" "${OUT_DIR}/TaiwanWidgetSuite-${RELEASE_VERSION}-${PLATFORM_TAG}"
+          fi
+
+          ls -lh "$OUT_DIR"
+
+      - name: Collect Linux artifacts
+        if: matrix.os_kind == 'linux'
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+          PLATFORM_TAG: ${{ matrix.platform }}
+          TARGET_TRIPLE: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="$PWD/stage-artifacts"
+          mkdir -p "$OUT_DIR"
+          TARGET_RELEASE="src-tauri/target/${TARGET_TRIPLE}/release"
+
+          if [ -f "${TARGET_RELEASE}/taiwan-weather-widget" ]; then
+            cp "${TARGET_RELEASE}/taiwan-weather-widget" "${OUT_DIR}/TaiwanWidgetSuite-${RELEASE_VERSION}-${PLATFORM_TAG}"
+          fi
+
+          for sub in deb rpm appimage; do
+            dir="${TARGET_RELEASE}/bundle/${sub}"
+            if [ -d "$dir" ]; then
+              find "$dir" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} "$OUT_DIR/" \;
+            fi
+          done
+
+          ls -lh "$OUT_DIR"
+
+      - name: Upload platform build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: windows-release-${{ steps.version.outputs.version }}
+          name: dist-${{ matrix.platform }}
+          path: stage-artifacts/*
+          retention-days: 14
+
+  publish-release:
+    name: Generate SHA256SUMS & Publish Release
+    needs: [verify, build]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: release-artifacts
+
+      - name: Generate unified SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          rm -f SHA256SUMS.txt
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | LC_ALL=C sort | while read -r fname; do
+            sha256sum "$fname"
+          done > SHA256SUMS.txt
+          echo "=== Release Artifacts ==="
+          ls -lh
+          echo "=== SHA256SUMS.txt ==="
+          cat SHA256SUMS.txt
+
+      - name: Upload combined release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-${{ needs.verify.outputs.version }}
           path: release-artifacts/*
           retention-days: 14
 
@@ -165,4 +340,4 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           files: release-artifacts/*
           generate_release_notes: true
-          prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
+          prerelease: ${{ needs.verify.outputs.is_prerelease == 'true' }}
