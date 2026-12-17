@@ -74,6 +74,9 @@
   const inBrowserPreview = !isTauriRuntime();
   const market = $derived(suiteConfig.market);
   const appearance = $derived(resolveAppearance(suiteConfig.global, suiteConfig.market.overrides));
+  const effectiveHoverFade = $derived(
+    appearance.hoverFadeEnabled && (market.tickerWindowHoverFade ?? false),
+  );
   const rootStyle = $derived(buildAppearanceRootStyle(appearance, effectState));
   const themeKey = $derived(
     `${appearance.theme}:${appearance.glassBgColor ?? ''}:${appearance.accentPrimary ?? ''}:${market.colorScheme}`,
@@ -90,11 +93,13 @@
   );
 
   $effect(() => {
-    void appearance.hoverFadeEnabled;
+    void effectiveHoverFade;
+    void market.interactiveChartInHoverFade;
     void hoverFaded;
     void compactMode;
-    hoverReporter?.sync(false);
-    if (!appearance.hoverFadeEnabled) {
+    void bundle;
+    hoverReporter?.sync(!effectiveHoverFade);
+    if (!effectiveHoverFade) {
       hoverFaded = false;
       hoverFadeDirect = false;
     }
@@ -247,8 +252,8 @@
     class="widget-shell"
     class:compact={compactMode}
     class:controls-visible={isHovering || hoverFadeDirect}
-    class:hover-faded={appearance.hoverFadeEnabled && hoverFaded}
-    class:hover-faded-peer={appearance.hoverFadeEnabled && hoverFaded && !hoverFadeDirect}
+    class:hover-faded={effectiveHoverFade && hoverFaded}
+    class:hover-faded-peer={effectiveHoverFade && hoverFaded && !hoverFadeDirect}
     style={inBrowserPreview ? (compactMode ? 'width: 292px; height: 186px;' : 'width: 580px; height: 468px;') : undefined}
     onmouseenter={() => (isHovering = true)}
     onmouseleave={() => (isHovering = false)}
@@ -261,7 +266,7 @@
       onmousedown={handleDragRegionMouseDown}
     >
       <div class="tk-title">
-        {#if appearance.hoverFadeEnabled}
+        {#if effectiveHoverFade}
           <span class="hover-reveal-controls">
             <HoverDragButton compact={true} />
           </span>
@@ -469,6 +474,7 @@
           {showMacd}
           {showVwap}
           compact={compactMode}
+          keepInteractive={market.interactiveChartInHoverFade ?? true}
           {themeKey}
         />
       </div>

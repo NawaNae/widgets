@@ -139,9 +139,11 @@
   $effect(() => {
     const paused = isModalOpen;
     void appearance.hoverFadeEnabled;
+    void market.interactiveChartInHoverFade;
     void hoverFaded;
     void activeFilter;
     void selectedQuote;
+    void chartBundle;
     void isWideDashboard;
     hoverReporter?.sync(paused);
     if (!appearance.hoverFadeEnabled) {
@@ -699,6 +701,7 @@
                   showKd={market.showKd}
                   showMacd={market.showMacd}
                   showVwap={market.showVwap}
+                  keepInteractive={market.interactiveChartInHoverFade ?? true}
                   {themeKey}
                 />
               </div>
@@ -853,6 +856,7 @@
                 showKd={market.showKd}
                 showMacd={market.showMacd}
                 showVwap={market.showVwap}
+                keepInteractive={market.interactiveChartInHoverFade ?? true}
                 {themeKey}
               />
             </div>

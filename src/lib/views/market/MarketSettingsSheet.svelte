@@ -268,6 +268,38 @@
           </span>
         </label>
 
+        <label class="switch-row">
+          <div class="row-copy">
+            <span class="row-title">穿透模式下 K 線／圖表區保持可操作</span>
+            <span class="row-sub">開啟時即使滑鼠移入透明穿透，仍可於圖表區滾輪縮放、拖曳平移與十字查價</span>
+          </div>
+          <span class="ios-switch" class:on={marketConfig.interactiveChartInHoverFade ?? true}>
+            <input
+              type="checkbox"
+              checked={marketConfig.interactiveChartInHoverFade ?? true}
+              onchange={(e) =>
+                onUpdateMarket({ interactiveChartInHoverFade: e.currentTarget.checked })}
+            />
+            <span class="thumb"></span>
+          </span>
+        </label>
+
+        <label class="switch-row">
+          <div class="row-copy">
+            <span class="row-title">獨立個股視窗啟用滑鼠移入透明穿透</span>
+            <span class="row-sub">預設關閉，讓彈出的單一標的視窗隨時保持清晰並可自由縮放拖曳看圖</span>
+          </div>
+          <span class="ios-switch" class:on={marketConfig.tickerWindowHoverFade ?? false}>
+            <input
+              type="checkbox"
+              checked={marketConfig.tickerWindowHoverFade ?? false}
+              onchange={(e) =>
+                onUpdateMarket({ tickerWindowHoverFade: e.currentTarget.checked })}
+            />
+            <span class="thumb"></span>
+          </span>
+        </label>
+
         <div class="seg-row">
           <div class="row-copy">
             <span class="row-title">盤中自動更新週期</span>

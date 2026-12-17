@@ -198,6 +198,8 @@ struct YahooChartMeta {
     short_name: Option<String>,
     long_name: Option<String>,
     regular_market_price: Option<f64>,
+    regular_market_previous_close: Option<f64>,
+    regular_market_open: Option<f64>,
     chart_previous_close: Option<f64>,
     previous_close: Option<f64>,
     regular_market_day_high: Option<f64>,
@@ -371,15 +373,25 @@ fn parse_yahoo_chart_payload(
         .or(last_bar_close)
         .ok_or_else(|| "缺少有效成交價".to_string())?;
 
+    // IMPORTANT: On multi-year ranges (`2y`/`5y`/`max`), Yahoo sets `chartPreviousClose`
+    // to the price at the START of the entire historical window (e.g. 2 to 25 years ago!),
+    // NOT yesterday's close. Only use `chartPreviousClose` for single-day intraday responses.
     let previous_close = meta
-        .previous_close
-        .or(meta.chart_previous_close)
+        .regular_market_previous_close
+        .or(meta.previous_close)
+        .or_else(|| {
+            if tf == ChartTimeframe::Intraday {
+                meta.chart_previous_close
+            } else {
+                None
+            }
+        })
         .filter(|v| is_valid_price(*v))
         .or_else(|| {
-            if bars.len() >= 2 {
+            if tf == ChartTimeframe::D1 && bars.len() >= 2 {
                 Some(bars[bars.len() - 2].close)
             } else {
-                bars.first().map(|b| b.open)
+                None
             }
         })
         .unwrap_or(price);
@@ -410,7 +422,13 @@ fn parse_yahoo_chart_payload(
 
     let spark_source: Vec<f64> = bars.iter().map(|b| b.close).collect();
     let sparkline = downsample_sparkline(&spark_source, 44);
-    let first_open = bars.first().map(|b| b.open);
+    let first_open = meta.regular_market_open.filter(|v| is_valid_price(*v)).or_else(|| {
+        if tf == ChartTimeframe::Intraday {
+            bars.first().map(|b| b.open)
+        } else {
+            bars.last().map(|b| b.open)
+        }
+    });
 
     let is_open_now = match fallback_item.region {
         MarketRegion::Tw => is_tw_market_open_now(),
@@ -681,9 +699,11 @@ impl MarketClient {
         }
 
         let raw = self.fetch_yahoo_chart_raw(&item.symbol, range, interval).await?;
-        let (quote, bars) = parse_yahoo_chart_payload(&raw, item, timeframe)?;
+        let (mut quote, bars) = parse_yahoo_chart_payload(&raw, item, timeframe)?;
 
-        // Also refresh the quote cache when intraday is fetched
+        // Also refresh the quote cache when intraday is fetched; for multi-day K-line ranges
+        // (60m / 1d / 1wk / 1mo), reconcile the header quote against today's real daily quote so
+        // daily change & percentage never reflect a multi-year/weekly/monthly range delta.
         if timeframe == ChartTimeframe::Intraday {
             let mut qcache = self.quote_cache.write().await;
             qcache.insert(
@@ -693,6 +713,20 @@ impl MarketClient {
                     fetched_at: Instant::now(),
                 },
             );
+        } else {
+            let daily_quote = self.get_quote(item, false).await;
+            if daily_quote.error.is_none() && is_valid_price(daily_quote.price) {
+                quote.price = daily_quote.price;
+                quote.previous_close = daily_quote.previous_close;
+                quote.change = daily_quote.change;
+                quote.change_percent = daily_quote.change_percent;
+                quote.open = daily_quote.open.or(quote.open);
+                quote.day_high = daily_quote.day_high.or(quote.day_high);
+                quote.day_low = daily_quote.day_low.or(quote.day_low);
+                if daily_quote.volume > 0 {
+                    quote.volume = daily_quote.volume;
+                }
+            }
         }
 
         let is_intraday = timeframe == ChartTimeframe::Intraday;
@@ -908,5 +942,45 @@ mod tests {
     fn encodes_index_caret_safely() {
         assert_eq!(encode_symbol_for_url("^TWII"), "%5ETWII");
         assert_eq!(encode_symbol_for_url("2330.TW"), "2330.TW");
+    }
+
+    #[test]
+    fn monthly_and_daily_charts_ignore_multiyear_chart_previous_close() {
+        let sample = r#"{
+            "chart": {
+                "result": [{
+                    "meta": {
+                        "symbol": "2330.TW",
+                        "currency": "TWD",
+                        "regularMarketPrice": 1085.0,
+                        "chartPreviousClose": 30.0,
+                        "gmtoffset": 28800
+                    },
+                    "timestamp": [1734397200, 1734483600],
+                    "indicators": {
+                        "quote": [{
+                            "open": [1055.0, 1070.0],
+                            "high": [1065.0, 1090.0],
+                            "low": [1050.0, 1065.0],
+                            "close": [1060.0, 1085.0],
+                            "volume": [1000000, 1200000]
+                        }]
+                    }
+                }],
+                "error": null
+            }
+        }"#;
+
+        let item = WatchlistItem::default();
+        let (daily_q, _) =
+            parse_yahoo_chart_payload(sample, &item, ChartTimeframe::D1).expect("d1");
+        // Must use yesterday's bar close (1060), NOT 25-year-old chartPreviousClose (30)!
+        assert!((daily_q.previous_close - 1060.0).abs() < 1e-6);
+        assert!((daily_q.change - 25.0).abs() < 1e-6);
+
+        let (monthly_q, _) =
+            parse_yahoo_chart_payload(sample, &item, ChartTimeframe::Mo1).expect("mo1");
+        // Must NOT compute +3516% from chartPreviousClose=30
+        assert!(monthly_q.change_percent.abs() < 1e-6);
     }
 }

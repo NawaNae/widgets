@@ -29,7 +29,11 @@ pub const SETTINGS_UPDATED_EVENT: &str = "suite-config-updated";
 
 pub fn resolve_for_widget(cfg: &SuiteConfig, widget_id: &str) -> ResolvedAppearance {
     if widget_id.starts_with("widget-ticker-") || widget_id == "ticker" {
-        return cfg.global.resolve(&cfg.market.overrides);
+        let mut r = cfg.global.resolve(&cfg.market.overrides);
+        if !cfg.market.ticker_window_hover_fade {
+            r.hover_fade_enabled = false;
+        }
+        return r;
     }
     match widget_id {
         "weather" | "main" => cfg.global.resolve(&cfg.weather.overrides),

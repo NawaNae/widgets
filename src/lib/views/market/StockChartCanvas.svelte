@@ -4,7 +4,9 @@
     ALL_MA_PERIODS,
     MA_COLOR_MAP,
     formatQuotePrice,
+    formatSignedPercent,
     formatVolumeCompact,
+    getQuoteTone,
     isRedUpForTicker,
     type MarketColorScheme,
     type TickerChartBundle,
@@ -20,6 +22,7 @@
     showMacd: boolean;
     showVwap: boolean;
     compact?: boolean;
+    keepInteractive?: boolean;
     themeKey?: string;
   }
 
@@ -33,6 +36,7 @@
     showMacd,
     showVwap,
     compact = false,
+    keepInteractive = true,
     themeKey = '',
   }: Props = $props();
 
@@ -96,6 +100,13 @@
     if (!bar) return null;
     const prevClose = idx > 0 ? bundle.bars[idx - 1].close : bundle.quote.previousClose || bar.open;
     const pct = prevClose > 0 ? ((bar.close - prevClose) / prevClose) * 100 : 0;
+    const { start, end } = computeWindowSlice();
+    const firstVisible = bundle.bars[start];
+    const lastVisible = bundle.bars[Math.max(start, end - 1)];
+    const rangePct =
+      !isIntraday && firstVisible && lastVisible && firstVisible.open > 0
+        ? ((lastVisible.close - firstVisible.open) / firstVisible.open) * 100
+        : null;
     const mas = isIntraday
       ? []
       : bundle.indicators.mas
@@ -109,6 +120,7 @@
     return {
       bar,
       pct,
+      rangePct,
       vwap: bundle.indicators.vwap[idx] ?? null,
       mas,
       k: bundle.indicators.kdK[idx] ?? null,
@@ -763,10 +775,18 @@
           <span>量 {formatVolumeCompact(hudSnapshot.bar.volume, bundle.quote.region)}</span>
         {/if}
       {:else}
+        {@const barTone = getQuoteTone(hudSnapshot.pct, bundle.quote.region, colorScheme)}
         <span>開 {formatQuotePrice(hudSnapshot.bar.open, bundle.quote.region, bundle.quote.isIndex)}</span>
         <span>高 {formatQuotePrice(hudSnapshot.bar.high, bundle.quote.region, bundle.quote.isIndex)}</span>
         <span>低 {formatQuotePrice(hudSnapshot.bar.low, bundle.quote.region, bundle.quote.isIndex)}</span>
         <span>收 <b>{formatQuotePrice(hudSnapshot.bar.close, bundle.quote.region, bundle.quote.isIndex)}</b></span>
+        <span class="hud-pct tone-{barTone}">{formatSignedPercent(hudSnapshot.pct)}</span>
+        {#if hudSnapshot.rangePct !== null}
+          {@const rangeTone = getQuoteTone(hudSnapshot.rangePct, bundle.quote.region, colorScheme)}
+          <span class="hud-range tone-{rangeTone}" title="目前畫面顯示區間的起始開盤至末端收盤漲跌幅">
+            區間 {formatSignedPercent(hudSnapshot.rangePct)}
+          </span>
+        {/if}
         {#each hudSnapshot.mas.slice(0, 4) as m (m.period)}
           <span style:color={m.color}>
             MA{m.period} {formatQuotePrice(m.value!, bundle.quote.region, bundle.quote.isIndex)}
@@ -787,6 +807,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="canvas-wrap"
+    data-hover-keep={keepInteractive && !compact ? 'true' : undefined}
     bind:this={wrapEl}
     onpointermove={handlePointerMove}
     onpointerdown={handlePointerDown}
@@ -863,6 +884,29 @@
 
   .hud-macd {
     color: #c084fc;
+  }
+
+  .hud-pct,
+  .hud-range {
+    font-weight: 650;
+  }
+
+  .hud-range {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--surface-pill);
+  }
+
+  .tone-red {
+    color: var(--market-red);
+  }
+
+  .tone-green {
+    color: var(--market-green);
+  }
+
+  .tone-flat {
+    color: var(--text-muted);
   }
 
   .canvas-wrap {

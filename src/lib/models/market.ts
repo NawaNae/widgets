@@ -30,6 +30,8 @@ export interface MarketWidgetConfig {
   showMacd: boolean;
   showVwap: boolean;
   showPercentChange: boolean;
+  interactiveChartInHoverFade: boolean;
+  tickerWindowHoverFade: boolean;
   refreshSeconds: number;
   pinnedTickers: PinnedTickerWindow[];
   overrides: AppearanceOverrides;
@@ -152,6 +154,8 @@ export const DEFAULT_MARKET_CONFIG: MarketWidgetConfig = {
   showMacd: false,
   showVwap: true,
   showPercentChange: true,
+  interactiveChartInHoverFade: true,
+  tickerWindowHoverFade: false,
   refreshSeconds: 30,
   pinnedTickers: [],
   overrides: { enabled: false },
