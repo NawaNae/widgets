@@ -3461,7 +3461,7 @@ dependencies = [
 
 [[package]]
 name = "taiwan-weather-widget"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "directories",
