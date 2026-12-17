@@ -55,6 +55,7 @@
   let showSettings = $state(false);
   let isHovering = $state(false);
   let hoverFaded = $state(false);
+  let hoverFadeDirect = $state(false);
   let visibleWidgets = $state<string[]>(['weather']);
   let activeAlertModal = $state<{ open: boolean; alert: WeatherAlert | null }>({
     open: false,
@@ -97,6 +98,7 @@
     hoverReporter?.sync(paused);
     if (!appearance.hoverFadeEnabled) {
       hoverFaded = false;
+      hoverFadeDirect = false;
     }
   });
 
@@ -127,7 +129,7 @@
     if (activeTab === 'daily') {
       return 446 + metricExtra;
     }
-    const base = 276 + metricExtra;
+    const base = 294 + metricExtra;
     return weather.showHourlyChart ? base + 34 : base;
   }
 
@@ -314,8 +316,9 @@
         },
         onTrayRefresh: () => void refreshWeather(true),
         onTrayTogglePin: () => void handleTogglePin(),
-        onHoverFadeChanged: (hovered) => {
-          hoverFaded = hovered;
+        onHoverFadeChanged: ({ faded, direct }) => {
+          hoverFaded = faded;
+          hoverFadeDirect = direct;
         },
       });
 
@@ -348,19 +351,22 @@
   <div
     bind:this={shellEl}
     class="widget-shell"
-    class:controls-visible={isHovering || hoverFaded}
+    class:controls-visible={isHovering || hoverFadeDirect}
     class:hover-faded={appearance.hoverFadeEnabled && hoverFaded && !isModalOpen}
+    class:hover-faded-peer={appearance.hoverFadeEnabled && hoverFaded && !hoverFadeDirect && !isModalOpen}
     style="zoom: {effectiveUiScale()}; {inBrowserPreview ? `width: ${BASE_WIDTH}px; height: ${computeTargetHeight()}px;` : ''}"
     onmouseenter={() => {
       isHovering = true;
       if (inBrowserPreview && appearance.hoverFadeEnabled && !isModalOpen) {
         hoverFaded = true;
+        hoverFadeDirect = true;
       }
     }}
     onmouseleave={() => {
       isHovering = false;
       if (inBrowserPreview) {
         hoverFaded = false;
+        hoverFadeDirect = false;
       }
     }}
   >
@@ -767,7 +773,7 @@
     border-color: var(--accent-primary);
   }
 
-  .widget-shell.hover-faded .tab-pill.active {
+  .widget-shell.hover-faded:not(.hover-faded-peer) .tab-pill.active {
     background-color: var(--accent-primary);
     color: var(--accent-contrast);
   }

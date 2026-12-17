@@ -383,28 +383,41 @@ body {
  * `[data-hover-keep]` buttons and the dedicated drag button crisp at opacity 1.
  * ============================================================================ */
 .widget-shell {
-  transition: background 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+  transition: background 180ms ease, border-color 180ms ease, box-shadow 180ms ease, opacity 180ms ease;
 }
 
 .hover-fade-layer {
   transition: opacity 180ms ease;
 }
 
-.widget-shell.hover-faded:not(.circular-frameless) {
+/* Directly hovered window: fade shell & non-button surface while keeping [data-hover-keep] crisp */
+.widget-shell.hover-faded:not(.hover-faded-peer):not(.circular-frameless) {
   background: rgba(var(--glass-bg-rgb), calc(var(--glass-opacity) * var(--hover-fade-opacity))) !important;
   border-color: color-mix(in srgb, var(--border-outer) calc(var(--hover-fade-opacity) * 100%), transparent) !important;
   box-shadow: none !important;
+  backdrop-filter: none !important;
 }
 
-.widget-shell.hover-faded .sheen-layer,
-.widget-shell.hover-faded .hover-fade-layer {
+.widget-shell.hover-faded:not(.hover-faded-peer) .sheen-layer,
+.widget-shell.hover-faded:not(.hover-faded-peer) .hover-fade-layer {
   opacity: var(--hover-fade-opacity);
 }
 
-.widget-shell.hover-faded [data-hover-keep] {
+.widget-shell.hover-faded:not(.hover-faded-peer) [data-hover-keep] {
   opacity: 1 !important;
   background-color: color-mix(in srgb, var(--surface-elevated) 88%, transparent);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+/* Peer windows faded via global "all" hover-fade scope: uniformly translucent with zero blur */
+.widget-shell.hover-faded.hover-faded-peer {
+  opacity: var(--hover-fade-opacity);
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+
+.widget-shell.hover-faded.hover-faded-peer * {
+  backdrop-filter: none !important;
 }
 
 /* Shared Semantic Utility Classes */

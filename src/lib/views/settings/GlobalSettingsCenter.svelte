@@ -290,7 +290,9 @@
       {#if activeTab === 'appearance'}
         <AppearanceControls
           values={config.global}
+          hoverFadeScope={config.global.hoverFadeScope ?? 'single'}
           onChange={(patch) => void updateGlobal(patch)}
+          onChangeHoverFadeScope={(scope) => void updateGlobal({ hoverFadeScope: scope })}
         />
       {:else if activeTab === 'widgets'}
         <!-- Multi-Widget Direct Switches & Click-Through Recovery -->

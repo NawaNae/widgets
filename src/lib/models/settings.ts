@@ -13,6 +13,7 @@ export type ThemeId =
 
 export type CornerStyle = 'rounded' | 'square';
 export type BackdropMode = 'acrylic' | 'pure-glass' | 'transparent-glow';
+export type HoverFadeScope = 'single' | 'all';
 export type ClockStyle =
   | 'analog-realistic'
   | 'analog-glass'
@@ -46,6 +47,7 @@ export interface GlobalSettings {
   fontScale: number;
   hoverFadeEnabled: boolean;
   hoverFadeOpacity: number;
+  hoverFadeScope: HoverFadeScope;
   alwaysOnTop: boolean;
   autostart: boolean;
   closeToTray: boolean;
@@ -123,6 +125,7 @@ export interface CalendarWidgetConfig {
   weekStartSunday: boolean;
   showRocYear: boolean;
   showHolidayPanel: boolean;
+  showSolarTerms: boolean;
   reminders: CalendarReminder[];
   subscriptions: CalendarSubscription[];
   quickCalendarProvider: QuickCalendarProvider;
@@ -165,6 +168,7 @@ export interface ClockWidgetConfig {
   dateFormat: string;
   showSeconds: boolean;
   showDate: boolean;
+  showSolarTerm: boolean;
   smoothSweep: boolean;
   dialNumerals: 'arabic' | 'roman' | 'minimal';
   hideAnalogFrame: boolean;
@@ -249,6 +253,7 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   fontScale: 1.0,
   hoverFadeEnabled: false,
   hoverFadeOpacity: 0.18,
+  hoverFadeScope: 'single',
   alwaysOnTop: false,
   autostart: false,
   closeToTray: true,
@@ -278,6 +283,7 @@ export const DEFAULT_CALENDAR_CONFIG: CalendarWidgetConfig = {
   weekStartSunday: true,
   showRocYear: true,
   showHolidayPanel: true,
+  showSolarTerms: false,
   reminders: [],
   subscriptions: [],
   quickCalendarProvider: 'google',
@@ -294,6 +300,7 @@ export const DEFAULT_CLOCK_CONFIG: ClockWidgetConfig = {
   dateFormat: 'yyyy/MM/dd dddd',
   showSeconds: true,
   showDate: true,
+  showSolarTerm: false,
   smoothSweep: true,
   dialNumerals: 'arabic',
   hideAnalogFrame: true,

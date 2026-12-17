@@ -115,6 +115,23 @@ export interface SunTimes {
   sunset: string;
 }
 
+/** Convert wind speed in m/s to Beaufort scale integer (0..12), matching CWA thresholds. */
+export function beaufortScaleFromMs(ms: number): number {
+  if (!Number.isFinite(ms) || ms < 0.3) return 0;
+  if (ms < 1.6) return 1;
+  if (ms < 3.4) return 2;
+  if (ms < 5.5) return 3;
+  if (ms < 8.0) return 4;
+  if (ms < 10.8) return 5;
+  if (ms < 13.9) return 6;
+  if (ms < 17.2) return 7;
+  if (ms < 20.8) return 8;
+  if (ms < 24.5) return 9;
+  if (ms < 28.5) return 10;
+  if (ms < 32.7) return 11;
+  return 12;
+}
+
 function formatMinutesHHMM(totalMins: number): string {
   const wrapped = ((Math.round(totalMins) % 1440) + 1440) % 1440;
   const hh = Math.floor(wrapped / 60);

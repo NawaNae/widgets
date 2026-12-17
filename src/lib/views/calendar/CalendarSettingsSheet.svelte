@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { handleDragRegionMouseDown } from '../../controllers/ipc';
+  import { handleDragRegionMouseDown, saveGlobalSettings } from '../../controllers/ipc';
   import type {
     CalendarProviderId,
     CalendarSubscription,
@@ -11,6 +11,7 @@
     type AppearanceOverrides,
     type CalendarWidgetConfig,
     type GlobalSettings,
+    type HoverFadeScope,
   } from '../../models/settings';
   import AppearanceControls from '../shared/AppearanceControls.svelte';
 
@@ -50,17 +51,17 @@
     {
       id: 'gmail',
       label: 'Gmail',
-      hint: '開啟 Google 日曆網頁版 → 設定 → 左側選取日曆 →「整合日曆」→ 複製「iCal 格式的私密網址」',
+      hint: '免公開日曆！開啟 Google 日曆電腦網頁版 → 設定 → 左側「我的日曆」→「整合日曆」→ 複製「iCal 格式的私密網址」（含 private-，勿貼公開網址）',
     },
     {
       id: 'outlook',
       label: 'Outlook',
-      hint: '開啟 Outlook 網頁版 → 設定 → 行事曆 → 共用行事曆 →「發佈行事曆」→ 複製 ICS 連結',
+      hint: '免公開搜尋！開啟 Outlook 網頁版 → 設定 → 行事曆 → 共用行事曆 →「發佈行事曆」→ 複製專屬 ICS 連結（僅持有連結者可讀）',
     },
     {
       id: 'icloud',
       label: 'iCloud',
-      hint: '開啟 iCloud 行事曆 → 點選日曆旁分享圖示 → 開啟「公開行事曆」→ 複製 webcal:// 連結',
+      hint: 'iCloud 受 Apple 限制須開啟「公開行事曆」才會提供 webcal:// 唯讀訂閱連結（點選日曆旁分享圖示即可複製）',
     },
     {
       id: 'custom',
@@ -171,6 +172,10 @@
 
   function setQuickProvider(provider: QuickCalendarProvider) {
     onUpdateCalendar({ quickCalendarProvider: provider });
+  }
+
+  function handleChangeHoverFadeScope(scope: HoverFadeScope) {
+    void saveGlobalSettings({ ...globalSettings, hoverFadeScope: scope });
   }
 </script>
 
@@ -442,8 +447,10 @@
       {#if calendarConfig.overrides.enabled}
         <AppearanceControls
           values={effectiveAppearance}
+          hoverFadeScope={globalSettings.hoverFadeScope ?? 'single'}
           compact={true}
           onChange={(patch) => updateOverrideFields(patch)}
+          onChangeHoverFadeScope={handleChangeHoverFadeScope}
         />
       {/if}
 
@@ -474,6 +481,21 @@
               type="checkbox"
               checked={calendarConfig.showRocYear}
               onchange={(e) => onUpdateCalendar({ showRocYear: e.currentTarget.checked })}
+            />
+            <span class="thumb"></span>
+          </span>
+        </label>
+
+        <label class="switch-row">
+          <div class="row-copy">
+            <span class="row-title">顯示 24 節氣標記</span>
+            <span class="row-sub">於月曆節氣日格與下方日期詳情顯示傳統二十四節氣</span>
+          </div>
+          <span class="ios-switch" class:on={calendarConfig.showSolarTerms}>
+            <input
+              type="checkbox"
+              checked={calendarConfig.showSolarTerms}
+              onchange={(e) => onUpdateCalendar({ showSolarTerms: e.currentTarget.checked })}
             />
             <span class="thumb"></span>
           </span>

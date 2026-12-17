@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { handleDragRegionMouseDown } from '../../controllers/ipc';
+  import { handleDragRegionMouseDown, saveGlobalSettings } from '../../controllers/ipc';
   import {
     DEFAULT_VISIBLE_WEATHER_METRICS,
     resolveAppearance,
     type AppearanceOverrides,
     type GlobalSettings,
+    type HoverFadeScope,
     type WeatherMetricId,
     type WeatherWidgetConfig,
   } from '../../models/settings';
@@ -99,6 +100,9 @@
       },
     });
   }
+  function handleChangeHoverFadeScope(scope: HoverFadeScope) {
+    void saveGlobalSettings({ ...globalSettings, hoverFadeScope: scope });
+  }
 </script>
 
 <div class="sheet-backdrop" role="dialog" aria-modal="true" aria-label="天氣小工具設定">
@@ -183,8 +187,10 @@
       {#if weatherConfig.overrides.enabled}
         <AppearanceControls
           values={effectiveAppearance}
+          hoverFadeScope={globalSettings.hoverFadeScope ?? 'single'}
           compact={true}
           onChange={(patch) => updateOverrideFields(patch)}
+          onChangeHoverFadeScope={handleChangeHoverFadeScope}
         />
       {/if}
 

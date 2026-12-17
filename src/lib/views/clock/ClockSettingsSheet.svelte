@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { handleDragRegionMouseDown } from '../../controllers/ipc';
+  import { handleDragRegionMouseDown, saveGlobalSettings } from '../../controllers/ipc';
   import {
     CLOCK_FONT_OPTIONS,
     CLOCK_FORMAT_PRESETS,
@@ -10,6 +10,7 @@
     type AppearanceOverrides,
     type ClockWidgetConfig,
     type GlobalSettings,
+    type HoverFadeScope,
   } from '../../models/settings';
   import AppearanceControls from '../shared/AppearanceControls.svelte';
 
@@ -133,6 +134,10 @@
         },
       });
     }
+  }
+
+  function handleChangeHoverFadeScope(scope: HoverFadeScope) {
+    void saveGlobalSettings({ ...globalSettings, hoverFadeScope: scope });
   }
 </script>
 
@@ -258,6 +263,21 @@
             </div>
           </div>
         {/if}
+
+        <label class="switch-row">
+          <div class="row-copy">
+            <span class="row-title">顯示今日 24 節氣</span>
+            <span class="row-sub">電子／數字鐘顯示於日期旁，實體鐘置於 6 點鐘典雅節氣窗</span>
+          </div>
+          <span class="ios-switch" class:on={clockConfig.showSolarTerm}>
+            <input
+              type="checkbox"
+              checked={clockConfig.showSolarTerm}
+              onchange={(e) => onUpdateClock({ showSolarTerm: e.currentTarget.checked })}
+            />
+            <span class="thumb"></span>
+          </span>
+        </label>
       </div>
 
       <!-- Quick Scene Presets -->
@@ -793,8 +813,10 @@
       {#if clockConfig.overrides.enabled}
         <AppearanceControls
           values={effectiveAppearance}
+          hoverFadeScope={globalSettings.hoverFadeScope ?? 'single'}
           compact={true}
           onChange={(patch) => updateOverrideFields(patch)}
+          onChangeHoverFadeScope={handleChangeHoverFadeScope}
         />
       {/if}
     </div>

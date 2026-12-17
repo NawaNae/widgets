@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getAmPmLabel } from '../../models/clock';
+  import type { SolarTermInfo } from '../../models/solarTerms';
   import type { AmPmStyle, BackdropMode, ThemeId } from '../../models/settings';
 
   interface Props {
@@ -7,6 +8,8 @@
     now: Date;
     showSeconds: boolean;
     showDate: boolean;
+    showSolarTerm?: boolean;
+    solarTerm?: SolarTermInfo | null;
     showAmPm?: boolean;
     amPmStyle?: AmPmStyle;
     smoothSweep: boolean;
@@ -25,6 +28,8 @@
     now,
     showSeconds,
     showDate,
+    showSolarTerm = false,
+    solarTerm = null,
     showAmPm = false,
     amPmStyle = 'en',
     smoothSweep,
@@ -367,9 +372,9 @@
       </g>
     {/if}
 
-    <!-- Date Window -->
-    {#if showDate}
-      {#if !isGlass}
+    <!-- Date Window & Optional 24 Solar Term Complication -->
+    {#if !isGlass}
+      {#if showDate}
         <!-- Classic recessed 3 o'clock horological date aperture -->
         <g transform="translate(154, 101)">
           <rect
@@ -395,33 +400,83 @@
             {dayNum}
           </text>
         </g>
-      {:else}
-        <!-- Frosted sapphire floating date pill at 6 o'clock -->
-        <g transform="translate(79, 142)">
+      {/if}
+
+      {#if showSolarTerm && solarTerm}
+        <!-- Classic 6 o'clock horological 24-solar-term cartouche -->
+        <g transform="translate(86, 144)">
+          <title>{solarTerm.tooltip}</title>
           <rect
             x="0"
             y="0"
-            width="62"
-            height="18"
-            rx="9"
-            fill={isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.1)'}
-            stroke="rgba(255,255,255,0.2)"
-            stroke-width="0.8"
+            width="48"
+            height="17"
+            rx="8.5"
+            fill={isLight ? '#e8edf5' : 'rgba(10,14,22,0.82)'}
+            stroke={solarTerm.isExactDay
+              ? primaryAccentCss
+              : isLight
+                ? 'rgba(15,23,42,0.2)'
+                : 'rgba(255,255,255,0.22)'}
+            stroke-width={solarTerm.isExactDay ? '1.05' : '0.8'}
           />
+          {#if solarTerm.isExactDay}
+            <circle cx="9" cy="8.5" r="2" fill={primaryAccentCss} />
+          {/if}
           <text
-            x="31"
-            y="9.5"
-            fill={dialPrimary}
+            x={solarTerm.isExactDay ? '27' : '24'}
+            y="8.9"
+            fill={solarTerm.isExactDay ? primaryAccentCss : dialPrimary}
             font-size="9.2"
-            font-weight="600"
+            font-weight="650"
+            letter-spacing="1"
+            font-family="'Segoe UI Variable Display', 'Noto Sans TC', system-ui, sans-serif"
             text-anchor="middle"
             dominant-baseline="central"
-            opacity="0.92"
+            opacity="0.95"
           >
-            {monthDay} {weekChar}
+            {solarTerm.name}
           </text>
         </g>
       {/if}
+    {:else if showDate || (showSolarTerm && solarTerm)}
+      {@const hasTerm = showSolarTerm && Boolean(solarTerm)}
+      {@const pillW = showDate && hasTerm ? 94 : showDate ? 62 : 48}
+      {@const pillX = 110 - pillW / 2}
+      <!-- Frosted sapphire floating date & 24-solar-term pill at 6 o'clock -->
+      <g transform="translate({pillX}, 142)">
+        {#if hasTerm && solarTerm}
+          <title>{solarTerm.tooltip}</title>
+        {/if}
+        <rect
+          x="0"
+          y="0"
+          width={pillW}
+          height="18"
+          rx="9"
+          fill={isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.1)'}
+          stroke={hasTerm && solarTerm?.isExactDay ? primaryAccentCss : 'rgba(255,255,255,0.2)'}
+          stroke-width={hasTerm && solarTerm?.isExactDay ? '1' : '0.8'}
+        />
+        <text
+          x={pillW / 2}
+          y="9.5"
+          fill={dialPrimary}
+          font-size="9"
+          font-weight="600"
+          text-anchor="middle"
+          dominant-baseline="central"
+          opacity="0.93"
+        >
+          {#if showDate && hasTerm && solarTerm}
+            {monthDay} {weekChar}<tspan fill={dialSecondary}> · </tspan><tspan fill={solarTerm.isExactDay ? primaryAccentCss : dialPrimary} font-weight="700">{solarTerm.name}</tspan>
+          {:else if showDate}
+            {monthDay} {weekChar}
+          {:else if solarTerm}
+            <tspan fill={solarTerm.isExactDay ? primaryAccentCss : dialPrimary} font-weight="700">{solarTerm.name}</tspan>
+          {/if}
+        </text>
+      </g>
     {/if}
 
     <!-- === HOUR HAND === -->

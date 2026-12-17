@@ -21,6 +21,7 @@
   import { buildAppearanceRootStyle } from '../../models/appearance';
   import type { CalendarDayInfo } from '../../models/calendar';
   import { startRepeatingChime, stopRepeatingChime } from '../../models/chime';
+  import { getSolarTermForDate } from '../../models/solarTerms';
   import {
     computeDirectionalShadow,
     formatAlarmTime,
@@ -79,6 +80,7 @@
   let rootEl = $state<HTMLElement | null>(null);
   let hoverReporter: HoverZoneReporter | null = null;
   let hoverFaded = $state(false);
+  let hoverFadeDirect = $state(false);
 
   let now = $state(new Date());
   let nowMs = $state(Date.now());
@@ -260,6 +262,13 @@
       : '',
   );
 
+  // Recompute 24 solar term only when the local calendar day changes
+  const todayDayKey = $derived(`${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`);
+  const todaySolarTerm = $derived.by(() => {
+    void todayDayKey;
+    return getSolarTermForDate(now);
+  });
+
   const hoverFadePaused = $derived(
     !appearance.hoverFadeEnabled ||
       showSettings ||
@@ -268,6 +277,7 @@
   );
 
   const isHoverFadedActive = $derived(hoverFaded && !hoverFadePaused);
+  const isHoverFadedPeer = $derived(hoverFaded && !hoverFadeDirect && !hoverFadePaused);
 
   // Sync native OS circular window mask whenever analog frameless state changes
   let lastSyncedCircular: boolean | null = null;
@@ -371,6 +381,7 @@
       return { w: side, h: side };
     }
     if (clock.style === 'digital-electronic') {
+      const hasSubRow = clock.showDate || clock.showSolarTerm;
       const baseW = clock.showSeconds
         ? clock.showAmPm
           ? 344
@@ -379,17 +390,18 @@
           ? 284
           : 262;
       const w = Math.round(baseW * scale);
-      const h = Math.round((clock.showDate ? 152 : 124) * scale);
+      const h = Math.round((hasSubRow ? 152 : 124) * scale);
       return { w, h };
     }
     // digital-minimal: scale comfortably with configured fontSize (compact balanced left AM/PM)
     const fs = clock.fontSize * appearance.fontScale;
+    const hasSubRow = Boolean(formattedDate) || clock.showSolarTerm;
     const extraAmPm = showMinimalStandaloneAmPm ? 0.65 : 0;
     const lenFactor = Math.max(5.2, formattedTime.length * 0.62 + extraAmPm);
     const w = Math.min(740, Math.max(220, Math.round((fs * lenFactor + 44) * scale)));
     const h = Math.min(
       360,
-      Math.max(108, Math.round((fs * (formattedDate ? 1.95 : 1.45) + 42) * scale)),
+      Math.max(108, Math.round((fs * (hasSubRow ? 1.95 : 1.45) + 42) * scale)),
     );
     return { w, h };
   }
@@ -415,6 +427,7 @@
       (patch.style !== undefined && patch.style !== prevStyle) ||
       patch.fontSize !== undefined ||
       patch.showDate !== undefined ||
+      patch.showSolarTerm !== undefined ||
       patch.showSeconds !== undefined ||
       patch.showAmPm !== undefined ||
       patch.use24Hour !== undefined
@@ -999,8 +1012,9 @@
         onWidgetsVisibilityChanged: (ids) => {
           visibleWidgets = ids;
         },
-        onHoverFadeChanged: (hovered) => {
-          hoverFaded = hovered;
+        onHoverFadeChanged: ({ faded, direct }) => {
+          hoverFaded = faded;
+          hoverFadeDirect = direct;
         },
         onAlertAction: (ev) => {
           if (ev.sourceWidget !== 'clock') return;
@@ -1022,7 +1036,7 @@
   });
 
   const controlsVisible = $derived(
-    !showSettings && (showControls || isHovering || hoverFaded || activeMode !== 'clock'),
+    !showSettings && (showControls || isHovering || hoverFadeDirect || activeMode !== 'clock'),
   );
 </script>
 
@@ -1043,6 +1057,7 @@
     class:circular-frameless={isCircularFrameless}
     class:controls-visible={controlsVisible}
     class:hover-faded={isHoverFadedActive}
+    class:hover-faded-peer={isHoverFadedPeer}
     style="{shellCustomBgStyle()} {inBrowserPreview ? `width: ${computeRecommendedSize().w}px; height: ${computeRecommendedSize().h}px;` : ''}"
     onmousedown={handleSurfaceMouseDown}
     ondblclick={handleDoubleClick}
@@ -1163,6 +1178,8 @@
             {now}
             showSeconds={clock.showSeconds}
             showDate={clock.showDate}
+            showSolarTerm={clock.showSolarTerm}
+            solarTerm={todaySolarTerm}
             showAmPm={clock.showAmPm}
             amPmStyle={clock.amPmStyle}
             smoothSweep={clock.smoothSweep}
@@ -1180,6 +1197,8 @@
             {now}
             showSeconds={clock.showSeconds}
             showDate={clock.showDate}
+            showSolarTerm={clock.showSolarTerm}
+            solarTerm={todaySolarTerm}
             dateFormat={clock.dateFormat}
             ledColor={effectiveLedColor}
             glowStrength={appearance.glowStrength}
@@ -1199,9 +1218,22 @@
                 {formattedTime}
               </span>
             </div>
-            {#if formattedDate}
-              <div class="minimal-date t-num" style={minimalDateStyle()}>
-                {formattedDate}
+            {#if formattedDate || clock.showSolarTerm}
+              <div class="minimal-date-row">
+                {#if formattedDate}
+                  <span class="minimal-date t-num" style={minimalDateStyle()}>
+                    {formattedDate}
+                  </span>
+                {/if}
+                {#if clock.showSolarTerm}
+                  <span
+                    class="minimal-solar-pill"
+                    class:exact={todaySolarTerm.isExactDay}
+                    title={todaySolarTerm.tooltip}
+                  >
+                    {todaySolarTerm.name}
+                  </span>
+                {/if}
               </div>
             {/if}
           </div>
@@ -1758,11 +1790,38 @@
     opacity: 0.88;
   }
 
+  .minimal-date-row {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    flex-wrap: nowrap;
+  }
+
   .minimal-date {
     line-height: 1.25;
     letter-spacing: 0.04em;
     color: var(--text-secondary);
     white-space: nowrap;
+  }
+
+  .minimal-solar-pill {
+    font-size: calc(0.72rem * var(--font-scale));
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    line-height: 1.15;
+    padding: 1.5px 7px;
+    border-radius: 999px;
+    color: var(--accent-primary);
+    background: var(--accent-soft);
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 34%, transparent);
+    white-space: nowrap;
+  }
+
+  .minimal-solar-pill.exact {
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
+    border-color: transparent;
   }
 
   /* ── Ringing Alert Overlay ── */

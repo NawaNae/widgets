@@ -1,6 +1,7 @@
 <script lang="ts">
-  import type { HourlyPoint } from '../../models/weather';
+  import { beaufortScaleFromMs, type HourlyPoint } from '../../models/weather';
   import { getWeatherSvg } from '../../weatherIcons';
+  import WindArrow from '../shared/WindArrow.svelte';
 
   interface Props {
     hourly: HourlyPoint[];
@@ -79,10 +80,11 @@
 
       <div class="slots-row">
         {#each visible as h, i (h.time)}
+          {@const bft = beaufortScaleFromMs(h.windSpeed)}
           <div
             class="slot"
             class:now={i === 0}
-            title="{h.label} · {h.weather} · 體感 {Math.round(h.feelsLike)}° · {h.windDirection} {h.windSpeed}m/s"
+            title="{h.label} · {h.weather} · 體感 {Math.round(h.feelsLike)}° · {h.windDirection} {bft}級 ({h.windSpeed}m/s)"
           >
             <span class="s-time">{h.label}</span>
             <span class="s-ico">{@html getWeatherSvg(h.weatherCode, isNightSlot(h.time))}</span>
@@ -93,6 +95,10 @@
               {:else}
                 <span class="dry-dash">—</span>
               {/if}
+            </span>
+            <span class="s-wind t-num" class:strong={bft >= 5}>
+              <WindArrow deg={null} directionLabel={h.windDirection} size={10} />
+              <span>{bft}</span>
             </span>
           </div>
         {/each}
@@ -188,5 +194,20 @@
 
   .dry-dash {
     opacity: 0.4;
+  }
+
+  .s-wind {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    font-size: var(--fs-micro);
+    line-height: 1.1;
+    color: var(--text-muted);
+  }
+
+  .s-wind.strong {
+    color: var(--status-moderate);
+    font-weight: 650;
   }
 </style>

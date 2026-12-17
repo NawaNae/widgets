@@ -7,7 +7,9 @@
 
 use tauri::WebviewWindow;
 
-use crate::models::{BackdropMode, ResolvedAppearance, WindowEffectState};
+#[cfg(not(target_os = "windows"))]
+use crate::models::BackdropMode;
+use crate::models::{ResolvedAppearance, WindowEffectState};
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 fn is_glass_theme(theme: &str) -> bool {
@@ -56,8 +58,14 @@ pub fn apply_window_effects(
         let _ = window.set_skip_taskbar(appearance.hide_from_taskbar);
     }
 
-    // Disable OS window drop shadow in TransparentGlow or circular frameless clock mode
-    // so zero rectangular frame/shadow surrounds floating or circular content.
+    // On Windows 11, tao's undecorated shadow mode (`MARKER_UNDECORATED_SHADOW`) adds a 1-2px
+    // `top_inset` inside WM_NCCALCSIZE. Combined with transparent WebView2 + DWMWA_COLOR_NONE,
+    // that exposed non-client strip renders as a 1px horizontal black line along the top edge.
+    // Disabling undecorated shadow on Windows keeps client_rect flush with the window rect while
+    // preserving Win11 DWMWCP_ROUND corners and edge resizing.
+    #[cfg(target_os = "windows")]
+    let enable_shadow = false;
+    #[cfg(not(target_os = "windows"))]
     let enable_shadow =
         appearance.backdrop_mode != BackdropMode::TransparentGlow && !circular_mask;
     let _ = window.set_shadow(enable_shadow);
@@ -98,7 +106,15 @@ pub fn set_hover_acrylic_suppressed(
     {
         let _ = win32::apply_windows_effects(window, appearance, suppressed, circular_mask);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        if suppressed {
+            let _ = window_vibrancy::clear_vibrancy(window);
+        } else {
+            let _ = macos::apply_macos_effects(window, appearance, circular_mask);
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = (window, appearance, suppressed, circular_mask);
     }

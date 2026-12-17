@@ -29,6 +29,17 @@ pub enum BackdropMode {
     TransparentGlow,
 }
 
+/// Scope of hover-fade transparency when the mouse enters any widget window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum HoverFadeScope {
+    /// Only fade the widget window currently under the cursor.
+    #[default]
+    Single,
+    /// Simultaneously fade ALL visible widgets (and suppress their OS blur) when hovering any widget.
+    All,
+}
+
 /// Visual mode for the Desktop Clock widget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -91,8 +102,10 @@ pub struct GlobalSettings {
     pub font_scale: f64,
     /// Fade non-button surface when mouse enters and auto-pass clicks through faded areas.
     pub hover_fade_enabled: bool,
-    /// Opacity (0.04..=0.85) of the faded surface when mouse enters in hover-fade mode.
+    /// Opacity (0.0..=0.85) of the faded surface when mouse enters in hover-fade mode.
     pub hover_fade_opacity: f64,
+    /// Whether hover-fade applies only to the hovered widget (`single`) or all widgets (`all`).
+    pub hover_fade_scope: HoverFadeScope,
     pub always_on_top: bool,
     pub autostart: bool,
     pub close_to_tray: bool,
@@ -116,6 +129,7 @@ impl Default for GlobalSettings {
             font_scale: 1.0,
             hover_fade_enabled: false,
             hover_fade_opacity: 0.18,
+            hover_fade_scope: HoverFadeScope::Single,
             always_on_top: false,
             autostart: false,
             close_to_tray: true,
@@ -149,7 +163,7 @@ impl GlobalSettings {
                 widget_scale: self.widget_scale.clamp(0.75, 1.3),
                 font_scale: self.font_scale.clamp(0.8, 1.3),
                 hover_fade_enabled: self.hover_fade_enabled,
-                hover_fade_opacity: self.hover_fade_opacity.clamp(0.04, 0.85),
+                hover_fade_opacity: self.hover_fade_opacity.clamp(0.0, 0.85),
                 always_on_top: self.always_on_top,
                 hide_from_taskbar: self.hide_from_taskbar,
             };
@@ -194,7 +208,7 @@ impl GlobalSettings {
             hover_fade_opacity: overrides
                 .hover_fade_opacity
                 .unwrap_or(self.hover_fade_opacity)
-                .clamp(0.04, 0.85),
+                .clamp(0.0, 0.85),
             always_on_top: overrides.always_on_top.unwrap_or(self.always_on_top),
             hide_from_taskbar: self.hide_from_taskbar,
         }
@@ -307,6 +321,8 @@ pub struct CalendarWidgetConfig {
     pub week_start_sunday: bool,
     pub show_roc_year: bool,
     pub show_holiday_panel: bool,
+    /// Display traditional 24 solar terms (二十四節氣) on calendar cells and day details.
+    pub show_solar_terms: bool,
     pub reminders: Vec<CalendarReminder>,
     pub subscriptions: Vec<CalendarSubscription>,
     /// Quick external calendar link target when creating reminders: `"google"` | `"outlook"` | `"none"`
@@ -322,6 +338,7 @@ impl Default for CalendarWidgetConfig {
             week_start_sunday: true,
             show_roc_year: true,
             show_holiday_panel: true,
+            show_solar_terms: false,
             reminders: vec![],
             subscriptions: vec![],
             quick_calendar_provider: "google".to_string(),
@@ -421,6 +438,8 @@ pub struct ClockWidgetConfig {
     pub date_format: String,
     pub show_seconds: bool,
     pub show_date: bool,
+    /// Display today's traditional 24 solar term (二十四節氣) on digital and analog clocks.
+    pub show_solar_term: bool,
     pub smooth_sweep: bool,
     pub dial_numerals: String,
     /// Hide the rectangular outer card behind circular analog clocks (keeps circular frosted glass).
@@ -462,6 +481,7 @@ impl Default for ClockWidgetConfig {
             date_format: "yyyy/MM/dd dddd".to_string(),
             show_seconds: true,
             show_date: true,
+            show_solar_term: false,
             smooth_sweep: true,
             dial_numerals: "arabic".to_string(),
             hide_analog_frame: true,
@@ -622,5 +642,8 @@ mod tests {
         );
         assert!(cfg.clock.hide_analog_frame);
         assert!(!cfg.clock.use_custom_electronic_color);
+        assert!(!cfg.clock.show_solar_term);
+        assert!(!cfg.calendar.show_solar_terms);
+        assert_eq!(cfg.global.hover_fade_scope, HoverFadeScope::Single);
     }
 }

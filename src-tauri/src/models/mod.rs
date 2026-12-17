@@ -9,7 +9,7 @@ pub use calendar::{
 };
 pub use settings::{
     AlarmItem, AppearanceOverrides, BackdropMode, CalendarWidgetConfig, ClockStyle,
-    ClockWidgetConfig, CornerStyle, CountdownItem, GlobalSettings, InteractiveRect,
+    ClockWidgetConfig, CornerStyle, CountdownItem, GlobalSettings, HoverFadeScope, InteractiveRect,
     ResolvedAppearance, StopwatchItem, SuiteConfig, UpdateSettings, WeatherWidgetConfig,
     WindowEffectState,
 };

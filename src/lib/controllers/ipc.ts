@@ -566,12 +566,17 @@ export async function resizeWidgetWindow(width: number, height: number): Promise
   }
 }
 
+export interface HoverFadeEventPayload {
+  faded: boolean;
+  direct: boolean;
+}
+
 export async function listenSuiteEvents(handlers: {
   onConfigUpdated?: (cfg: SuiteConfig) => void;
   onWidgetsVisibilityChanged?: (visibleIds: string[]) => void;
   onTrayRefresh?: () => void;
   onTrayTogglePin?: () => void;
-  onHoverFadeChanged?: (hovered: boolean) => void;
+  onHoverFadeChanged?: (state: HoverFadeEventPayload) => void;
   onUpdateStatus?: (result: UpdateCheckResult) => void;
   onFocusSettingsSection?: (section: string) => void;
   onAlertPayload?: (payload: AlarmAlertPayload) => void;
@@ -602,8 +607,16 @@ export async function listenSuiteEvents(handlers: {
   if (handlers.onHoverFadeChanged) {
     const win = getCurrentWindow();
     unsubs.push(
-      await win.listen<boolean>('hover-fade-changed', (ev) => {
-        handlers.onHoverFadeChanged?.(Boolean(ev.payload));
+      await win.listen<HoverFadeEventPayload | boolean>('hover-fade-changed', (ev) => {
+        const raw = ev.payload;
+        if (typeof raw === 'boolean') {
+          handlers.onHoverFadeChanged?.({ faded: raw, direct: raw });
+        } else if (raw && typeof raw === 'object') {
+          handlers.onHoverFadeChanged?.({
+            faded: Boolean(raw.faded),
+            direct: Boolean(raw.direct),
+          });
+        }
       }),
     );
   }

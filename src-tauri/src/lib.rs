@@ -40,6 +40,7 @@ use crate::controllers::window_controller::{
     sync_tray_menu_state, toggle_widget, toggle_widget_window, TrayMenuState,
 };
 use crate::controllers::AppState;
+use crate::models::{HoverFadeScope, ResolvedAppearance};
 use crate::services::aqi_client::AqiClient;
 use crate::services::calendar_client::CalendarClient;
 use crate::services::config_store::load_suite_config;
@@ -50,11 +51,30 @@ use crate::services::window_effects::{
     apply_click_through, apply_window_effects, query_cursor_in_window, set_hover_acrylic_suppressed,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HoverFadeEventPayload {
+    faded: bool,
+    direct: bool,
+}
+
 #[derive(Default, Clone, Copy)]
 struct HoverWindowTrack {
-    hovered: bool,
+    faded: bool,
+    direct: bool,
     ignoring: bool,
     acrylic_suppressed: bool,
+}
+
+struct HoverSampleRow {
+    label: String,
+    win: tauri::WebviewWindow,
+    resolved: ResolvedAppearance,
+    circular: bool,
+    full_click_through: bool,
+    eligible: bool,
+    direct_hovered: bool,
+    direct_ignoring: bool,
 }
 
 fn spawn_hover_fade_poller(app: AppHandle) {
@@ -77,75 +97,127 @@ fn spawn_hover_fade_poller(app: AppHandle) {
                 .map(|m| m.clone())
                 .unwrap_or_default();
 
+            let fade_all = cfg_snapshot.global.hover_fade_scope == HoverFadeScope::All;
+
+            // Pass 1: sample cursor position against every widget window independently.
+            let mut rows: Vec<HoverSampleRow> = Vec::new();
             for (label, win) in app.webview_windows() {
                 if label == "settings-center" || label == "alert-popup" {
                     continue;
                 }
-                let entry = tracked.entry(label.clone()).or_default();
+                let prev = tracked.get(&label).copied().unwrap_or_default();
                 let visible = win.is_visible().unwrap_or(false);
                 let resolved = resolve_for_widget(&cfg_snapshot, &label);
                 let circular = effective_circular_mask(&app, &cfg_snapshot, &label);
                 let full_click_through = label == "widget-clock" && cfg_snapshot.clock.click_through;
                 let zone = zones_snapshot.get(&label);
                 let paused = zone.map(|z| z.paused).unwrap_or(false);
+                let eligible = visible && resolved.hover_fade_enabled && !full_click_through && !paused;
 
-                if !visible || !resolved.hover_fade_enabled || full_click_through || paused {
-                    if entry.hovered {
-                        entry.hovered = false;
-                        let _ = win.emit("hover-fade-changed", false);
+                let (direct_hovered, direct_ignoring) = if !eligible {
+                    (false, false)
+                } else if let Some(sample) = query_cursor_in_window(&win) {
+                    if !sample.inside {
+                        (false, false)
+                    } else if sample.lbutton_down && !prev.ignoring {
+                        // Keep active drags & button presses uninterrupted until mouse release
+                        (prev.direct, false)
+                    } else {
+                        let over_interactive = zone
+                            .map(|z| {
+                                z.rects.iter().any(|r| {
+                                    let pad = 4.0;
+                                    sample.logical_x >= r.x - pad
+                                        && sample.logical_x <= r.x + r.w + pad
+                                        && sample.logical_y >= r.y - pad
+                                        && sample.logical_y <= r.y + r.h + pad
+                                })
+                            })
+                            .unwrap_or(false);
+                        (true, !over_interactive)
+                    }
+                } else {
+                    (prev.direct, prev.ignoring)
+                };
+
+                rows.push(HoverSampleRow {
+                    label,
+                    win,
+                    resolved,
+                    circular,
+                    full_click_through,
+                    eligible,
+                    direct_hovered,
+                    direct_ignoring,
+                });
+            }
+
+            let any_direct_hovered = rows.iter().any(|r| r.direct_hovered);
+
+            // Pass 2: apply targeted per-window fade event, OS acrylic suppression (for ALL faded
+            // windows so zero blur remains), and selective click-through on the directly hovered window.
+            for row in rows {
+                let entry = tracked.entry(row.label.clone()).or_default();
+
+                if !row.eligible {
+                    if entry.faded || entry.direct {
+                        entry.faded = false;
+                        entry.direct = false;
+                        let _ = app.emit_to(
+                            &row.label,
+                            "hover-fade-changed",
+                            HoverFadeEventPayload {
+                                faded: false,
+                                direct: false,
+                            },
+                        );
                     }
                     if entry.acrylic_suppressed {
                         entry.acrylic_suppressed = false;
-                        set_hover_acrylic_suppressed(&win, &resolved, false, circular);
+                        set_hover_acrylic_suppressed(&row.win, &row.resolved, false, row.circular);
                     }
                     if entry.ignoring {
                         entry.ignoring = false;
-                        if !full_click_through {
-                            let _ = apply_click_through(&win, false);
+                        if !row.full_click_through {
+                            let _ = apply_click_through(&row.win, false);
                         }
                     }
                     continue;
                 }
 
-                let Some(sample) = query_cursor_in_window(&win) else {
-                    continue;
-                };
+                let next_direct = row.direct_hovered;
+                let next_faded = next_direct || (fade_all && any_direct_hovered);
+                let next_ignoring = row.direct_ignoring;
 
-                let (next_hovered, next_ignoring) = if !sample.inside {
-                    (false, false)
-                } else if sample.lbutton_down && !entry.ignoring {
-                    // Keep active drags & button presses uninterrupted until mouse release
-                    (entry.hovered, false)
-                } else {
-                    let over_interactive = zone
-                        .map(|z| {
-                            z.rects.iter().any(|r| {
-                                let pad = 4.0;
-                                sample.logical_x >= r.x - pad
-                                    && sample.logical_x <= r.x + r.w + pad
-                                    && sample.logical_y >= r.y - pad
-                                    && sample.logical_y <= r.y + r.h + pad
-                            })
-                        })
-                        .unwrap_or(false);
-
-                    (true, !over_interactive)
-                };
-
-                if next_hovered != entry.hovered {
-                    entry.hovered = next_hovered;
-                    let _ = win.emit("hover-fade-changed", next_hovered);
+                if next_faded != entry.faded || next_direct != entry.direct {
+                    entry.faded = next_faded;
+                    entry.direct = next_direct;
+                    // IMPORTANT: use `emit_to(&row.label, ...)` rather than `win.emit(...)`,
+                    // because Tauri v2's `win.emit(...)` broadcasts to ALL windows globally!
+                    let _ = app.emit_to(
+                        &row.label,
+                        "hover-fade-changed",
+                        HoverFadeEventPayload {
+                            faded: next_faded,
+                            direct: next_direct,
+                        },
+                    );
                 }
 
-                let want_suppress_acrylic = next_hovered;
+                let want_suppress_acrylic = next_faded;
                 if want_suppress_acrylic != entry.acrylic_suppressed {
                     entry.acrylic_suppressed = want_suppress_acrylic;
-                    set_hover_acrylic_suppressed(&win, &resolved, want_suppress_acrylic, circular);
+                    set_hover_acrylic_suppressed(
+                        &row.win,
+                        &row.resolved,
+                        want_suppress_acrylic,
+                        row.circular,
+                    );
                 }
 
                 if next_ignoring != entry.ignoring {
                     entry.ignoring = next_ignoring;
-                    let _ = apply_click_through(&win, next_ignoring);
+                    let _ = apply_click_through(&row.win, next_ignoring);
                 }
             }
         }
