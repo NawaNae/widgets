@@ -6,26 +6,36 @@
   } from '../../controllers/hoverFade';
   import {
     applyWindowAppearance,
+    getCachedCalendarEvents,
     getSuiteConfig,
     getTaiwanCalendarYear,
     getVisibleWidgets,
     hideToTray,
     isTauriRuntime,
     listenSuiteEvents,
+    openExternalUrl,
     openSettingsCenter,
     resizeWidgetWindow,
     saveCalendarConfig,
     setWidgetAlwaysOnTop,
     setWidgetVisible,
+    showAlertWindow,
+    syncCalendarSubscriptions,
   } from '../../controllers/ipc';
   import { buildAppearanceRootStyle } from '../../models/appearance';
   import {
+    buildGoogleCalendarUrl,
+    buildOutlookCalendarUrl,
     compactHolidayLabel,
     formatIsoDate,
     toRocYear,
     type CalendarDayInfo,
+    type CalendarReminder,
+    type CalendarSyncResult,
     type CalendarYearData,
+    type SyncedCalendarEvent,
   } from '../../models/calendar';
+  import { startRepeatingChime, stopRepeatingChime } from '../../models/chime';
   import {
     DEFAULT_SUITE_CONFIG,
     resolveAppearance,
@@ -38,17 +48,27 @@
 
   const BASE_WIDTH = 348;
 
+  interface ReminderSnooze {
+    id: string;
+    title: string;
+    subtitle: string;
+    soundEnabled: boolean;
+    triggerAtMs: number;
+  }
+
   let suiteConfig = $state<SuiteConfig>(structuredClone(DEFAULT_SUITE_CONFIG));
   let effectState = $state<WindowEffectState>({
     nativeCornerRadiusPx: null,
     supportsNativeRound: true,
   });
 
-  const now = new Date();
-  let viewYear = $state(now.getFullYear());
-  let viewMonth = $state(now.getMonth()); // 0..11
-  let todayIso = $state(formatIsoDate(now.getFullYear(), now.getMonth(), now.getDate()));
-  let selectedIso = $state(formatIsoDate(now.getFullYear(), now.getMonth(), now.getDate()));
+  const initNow = new Date();
+  let viewYear = $state(initNow.getFullYear());
+  let viewMonth = $state(initNow.getMonth()); // 0..11
+  let todayYear = $state(initNow.getFullYear());
+  let todayMonth = $state(initNow.getMonth());
+  let todayIso = $state(formatIsoDate(initNow.getFullYear(), initNow.getMonth(), initNow.getDate()));
+  let selectedIso = $state(formatIsoDate(initNow.getFullYear(), initNow.getMonth(), initNow.getDate()));
 
   let yearCache = $state<Record<number, CalendarYearData>>({});
   let loading = $state(false);
@@ -56,8 +76,27 @@
   let hoverFaded = $state(false);
   let visibleWidgets = $state<string[]>(['calendar']);
 
+  // Email / ICS synced events & local reminders
+  let syncState = $state<CalendarSyncResult>({ events: [], syncedAt: '', errors: [] });
+  let syncingSubs = $state(false);
+  let reminderFormOpen = $state(false);
+  let draftRemTitle = $state('');
+  let draftRemTime = $state('');
+  let draftRemNote = $state('');
+  let draftRemNotifyMins = $state(0);
+  let draftRemSound = $state(true);
+
+  const triggeredReminderKeys = new Set<string>();
+  let reminderSnoozeQueue = $state<ReminderSnooze[]>([]);
+
+  // Wheel page-flip throttle state
+  let wheelAccum = 0;
+  let lastWheelFlipMs = 0;
+
   let rootEl = $state<HTMLElement | null>(null);
   let shellEl = $state<HTMLElement | null>(null);
+  let monthNavEl = $state<HTMLElement | null>(null);
+  let calBodyEl = $state<HTMLElement | null>(null);
   let contentMeasureEl = $state<HTMLElement | null>(null);
   let footerEl = $state<HTMLElement | null>(null);
   let viewportWidth = $state(BASE_WIDTH);
@@ -66,6 +105,10 @@
   const inBrowserPreview = !isTauriRuntime();
   const calConfig = $derived(suiteConfig.calendar);
   const appearance = $derived(resolveAppearance(suiteConfig.global, suiteConfig.calendar.overrides));
+  const reminders = $derived(calConfig.reminders ?? []);
+  const subscriptions = $derived(calConfig.subscriptions ?? []);
+  const hasEnabledSubs = $derived(subscriptions.some((s) => s.enabled && s.url.trim().length > 0));
+  const isCurrentMonth = $derived(viewYear === todayYear && viewMonth === todayMonth);
 
   const effectiveUiScale = $derived(() => {
     const target = appearance.widgetScale;
@@ -78,8 +121,11 @@
   const rootStyle = $derived(buildAppearanceRootStyle(appearance, effectState));
 
   $effect(() => {
-    const paused = showSettings;
+    const paused = showSettings || reminderFormOpen;
     void appearance.hoverFadeEnabled;
+    void isCurrentMonth;
+    void hasEnabledSubs;
+    void selectedIso;
     hoverReporter?.sync(paused);
     if (!appearance.hoverFadeEnabled) {
       hoverFaded = false;
@@ -96,6 +142,32 @@
     }
     return map;
   });
+
+  const remindersByDate = $derived(() => {
+    const map = new Map<string, CalendarReminder[]>();
+    for (const r of reminders) {
+      const list = map.get(r.date) ?? [];
+      list.push(r);
+      map.set(r.date, list);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => (a.time ?? '99:99').localeCompare(b.time ?? '99:99'));
+    }
+    return map;
+  });
+
+  const syncedEventsByDate = $derived(() => {
+    const map = new Map<string, SyncedCalendarEvent[]>();
+    for (const ev of syncState.events) {
+      const list = map.get(ev.date) ?? [];
+      list.push(ev);
+      map.set(ev.date, list);
+    }
+    return map;
+  });
+
+  const selectedReminders = $derived(remindersByDate().get(selectedIso) ?? []);
+  const selectedSyncedEvents = $derived(syncedEventsByDate().get(selectedIso) ?? []);
 
   const weekdaysHeader = $derived(
     calConfig.weekStartSunday
@@ -129,10 +201,14 @@
     badge: string;
     fullDesc: string;
     weekdayChar: string;
+    dotColors: string[];
+    tooltip: string;
   }
 
   const monthCells = $derived(() => {
     const map = dayMap();
+    const remMap = remindersByDate();
+    const evMap = syncedEventsByDate();
     const first = new Date(viewYear, viewMonth, 1);
     const firstDow = first.getDay(); // 0=Sun..6=Sat
     const leading = calConfig.weekStartSunday ? firstDow : (firstDow + 6) % 7;
@@ -154,6 +230,29 @@
       const fullDesc = info?.description ?? '';
       const badge = isMakeup ? '補班' : compactHolidayLabel(fullDesc);
 
+      const dayRems = remMap.get(iso) ?? [];
+      const dayEvs = evMap.get(iso) ?? [];
+      const dotColors: string[] = [];
+      if (dayRems.some((r) => !r.completed)) {
+        dotColors.push('var(--accent-primary)');
+      } else if (dayRems.length > 0) {
+        dotColors.push('var(--text-muted)');
+      }
+      for (const ev of dayEvs) {
+        if (!dotColors.includes(ev.color) && dotColors.length < 3) {
+          dotColors.push(ev.color);
+        }
+      }
+
+      const tipParts = [iso];
+      if (fullDesc) tipParts.push(fullDesc);
+      for (const r of dayRems.slice(0, 2)) {
+        tipParts.push(`提醒: ${r.time ? `${r.time} ` : ''}${r.title}`);
+      }
+      for (const ev of dayEvs.slice(0, 2)) {
+        tipParts.push(`${ev.startTime ? `${ev.startTime} ` : ''}${ev.title}`);
+      }
+
       cells.push({
         iso,
         day: d.getDate(),
@@ -164,6 +263,8 @@
         badge,
         fullDesc,
         weekdayChar: info?.week || wkChars[dow],
+        dotColors,
+        tooltip: tipParts.join(' · '),
       });
     }
     return cells;
@@ -234,12 +335,24 @@
     }
   }
 
+  async function runSubscriptionSync(force = true) {
+    if (syncingSubs) return;
+    syncingSubs = true;
+    try {
+      syncState = await syncCalendarSubscriptions(force);
+    } finally {
+      syncingSubs = false;
+      void syncWindowSize();
+    }
+  }
+
   async function navigateMonth(delta: number) {
     const target = new Date(viewYear, viewMonth + delta, 1);
     viewYear = target.getFullYear();
     viewMonth = target.getMonth();
     await ensureYearLoaded(viewYear);
     if (viewMonth === 11) void ensureYearLoaded(viewYear + 1);
+    if (viewMonth === 0) void ensureYearLoaded(viewYear - 1);
     void syncWindowSize();
   }
 
@@ -247,35 +360,225 @@
     const t = new Date();
     viewYear = t.getFullYear();
     viewMonth = t.getMonth();
+    todayYear = t.getFullYear();
+    todayMonth = t.getMonth();
     todayIso = formatIsoDate(t.getFullYear(), t.getMonth(), t.getDate());
     selectedIso = todayIso;
     await ensureYearLoaded(viewYear);
     void syncWindowSize();
   }
 
+  function handleCalendarWheel(e: WheelEvent) {
+    if (showSettings || reminderFormOpen) return;
+    const target = e.target as HTMLElement | null;
+    const scrollBox = target?.closest('.day-events-scroll') as HTMLElement | null;
+    if (scrollBox && scrollBox.scrollHeight > scrollBox.clientHeight + 2) {
+      return;
+    }
+
+    e.preventDefault();
+    const nowTs = Date.now();
+    if (nowTs - lastWheelFlipMs < 180) return;
+
+    wheelAccum += e.deltaY;
+    if (Math.abs(wheelAccum) >= 24) {
+      const dir = wheelAccum > 0 ? 1 : -1;
+      wheelAccum = 0;
+      lastWheelFlipMs = nowTs;
+      void navigateMonth(dir);
+    }
+  }
+
+  function selectDate(iso: string) {
+    selectedIso = iso;
+    void syncWindowSize();
+  }
+
+  // ── Personal Reminders CRUD & External Calendar Deep-Link ──────────────────
+
+  function toggleReminderForm() {
+    reminderFormOpen = !reminderFormOpen;
+    if (reminderFormOpen) {
+      draftRemTitle = '';
+      draftRemTime = '';
+      draftRemNote = '';
+      draftRemNotifyMins = 0;
+      draftRemSound = true;
+    }
+    void syncWindowSize();
+  }
+
+  async function saveNewReminder(alsoPushExternal = false) {
+    const title = draftRemTitle.trim();
+    if (!title) return;
+    const item: CalendarReminder = {
+      id: `rem-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      date: selectedIso,
+      time: draftRemTime.trim() ? draftRemTime.trim() : null,
+      title,
+      note: draftRemNote.trim(),
+      notifyMinutesBefore: draftRemNotifyMins,
+      completed: false,
+      soundEnabled: draftRemSound,
+    };
+    const next = [...reminders, item];
+    reminderFormOpen = false;
+    draftRemTitle = '';
+    draftRemTime = '';
+    draftRemNote = '';
+    await updateCalendarConfig({ reminders: next });
+
+    if (alsoPushExternal) {
+      openExternalCalendarForReminder(item);
+    }
+  }
+
+  async function toggleReminderCompleted(id: string) {
+    const next = reminders.map((r) => (r.id === id ? { ...r, completed: !r.completed } : r));
+    await updateCalendarConfig({ reminders: next });
+  }
+
+  async function deleteReminder(id: string) {
+    const next = reminders.filter((r) => r.id !== id);
+    await updateCalendarConfig({ reminders: next });
+  }
+
+  function openExternalCalendarForReminder(r: CalendarReminder) {
+    const provider = calConfig.quickCalendarProvider ?? 'google';
+    if (provider === 'none') return;
+    const url =
+      provider === 'outlook' ? buildOutlookCalendarUrl(r) : buildGoogleCalendarUrl(r);
+    void openExternalUrl(url);
+  }
+
+  // ── Reminder Desktop Popup Scheduler ───────────────────────────────────────
+
+  function parseLocalDateTimeMs(isoDate: string, hm: string): number | null {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate) || !/^\d{2}:\d{2}$/.test(hm)) return null;
+    const y = Number(isoDate.slice(0, 4));
+    const m = Number(isoDate.slice(5, 7)) - 1;
+    const d = Number(isoDate.slice(8, 10));
+    const [hh, mm] = hm.split(':').map(Number);
+    return new Date(y, m, d, hh, mm, 0, 0).getTime();
+  }
+
+  function fireReminderAlert(input: {
+    id: string;
+    title: string;
+    subtitle: string;
+    soundEnabled: boolean;
+  }) {
+    if (input.soundEnabled) {
+      startRepeatingChime('alarm');
+    }
+    if (isTauriRuntime()) {
+      void showAlertWindow({
+        kind: 'reminder',
+        id: input.id,
+        title: input.title,
+        subtitle: input.subtitle,
+        snoozeMinutes: 5,
+        durationSecs: null,
+        soundEnabled: input.soundEnabled,
+        sourceWidget: 'calendar',
+      });
+    }
+  }
+
+  function evaluateReminderAlerts() {
+    const nowDate = new Date();
+    const nowMs = nowDate.getTime();
+    const curIso = formatIsoDate(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+
+    // 1. Check snoozed reminders
+    if (reminderSnoozeQueue.length > 0) {
+      const due = reminderSnoozeQueue.find((s) => nowMs >= s.triggerAtMs);
+      if (due) {
+        reminderSnoozeQueue = reminderSnoozeQueue.filter((s) => s !== due);
+        fireReminderAlert({
+          id: due.id,
+          title: due.title,
+          subtitle: due.subtitle,
+          soundEnabled: due.soundEnabled,
+        });
+        return;
+      }
+    }
+
+    // 2. Check personal timed reminders
+    for (const r of reminders) {
+      if (r.completed || !r.time) continue;
+      const targetMs = parseLocalDateTimeMs(r.date, r.time);
+      if (targetMs === null) continue;
+      const triggerMs = targetMs - (r.notifyMinutesBefore ?? 0) * 60_000;
+      const key = `rem:${r.id}:${triggerMs}`;
+      if (triggeredReminderKeys.has(key)) continue;
+      if (nowMs >= triggerMs && nowMs < triggerMs + 90_000) {
+        triggeredReminderKeys.add(key);
+        const leadText =
+          r.notifyMinutesBefore > 0 ? `（${r.notifyMinutesBefore} 分後）` : '';
+        fireReminderAlert({
+          id: r.id,
+          title: r.title,
+          subtitle: `${r.date} ${r.time}${leadText}${r.note ? ` · ${r.note}` : ''}`,
+          soundEnabled: r.soundEnabled,
+        });
+        return;
+      }
+    }
+
+    // 3. Optionally notify synced email/ICS events 5 minutes before start
+    if (calConfig.notifySyncedEvents) {
+      for (const ev of syncState.events) {
+        if (ev.date !== curIso || ev.allDay || !ev.startTime) continue;
+        const targetMs = parseLocalDateTimeMs(ev.date, ev.startTime);
+        if (targetMs === null) continue;
+        const triggerMs = targetMs - 5 * 60_000;
+        const key = `ics:${ev.uid}:${triggerMs}`;
+        if (triggeredReminderKeys.has(key)) continue;
+        if (nowMs >= triggerMs && nowMs < triggerMs + 90_000) {
+          triggeredReminderKeys.add(key);
+          fireReminderAlert({
+            id: ev.uid,
+            title: ev.title,
+            subtitle: `${ev.subscriptionName} · ${ev.startTime}${ev.location ? ` @ ${ev.location}` : ''}`,
+            soundEnabled: true,
+          });
+          return;
+        }
+      }
+    }
+  }
+
   function computeTargetHeight(): number {
-    if (showSettings) return 540;
+    if (showSettings) return 560;
     const rows = monthCells().length / 7;
-    const base = 114 + rows * 44 + (calConfig.showHolidayPanel ? 56 : 0);
-    return base;
+    const hasItems = selectedReminders.length > 0 || selectedSyncedEvents.length > 0;
+    const detailExtra =
+      (calConfig.showHolidayPanel || reminderFormOpen || hasItems ? 62 : 0) +
+      (reminderFormOpen ? 128 : 0) +
+      (hasItems ? Math.min(116, (selectedReminders.length + selectedSyncedEvents.length) * 32) : 0);
+    return 144 + rows * 44 + detailExtra;
   }
 
   async function syncWindowSize() {
     const scale = appearance.widgetScale;
     if (showSettings) {
-      void resizeWidgetWindow(BASE_WIDTH * scale, 540 * scale);
+      void resizeWidgetWindow(BASE_WIDTH * scale, 560 * scale);
       return;
     }
     await tick();
     let targetH = computeTargetHeight();
     if (shellEl && contentMeasureEl && footerEl) {
       const headerEl = shellEl.querySelector('header');
-      const headerH = headerEl ? headerEl.getBoundingClientRect().height : 42;
+      const navEl = shellEl.querySelector('.month-nav-bar');
+      const headerH = headerEl ? headerEl.getBoundingClientRect().height : 36;
+      const navH = navEl ? navEl.getBoundingClientRect().height : 30;
       const contentH = contentMeasureEl.offsetHeight;
       const footerH = footerEl.offsetHeight;
       const z = effectiveUiScale() || 1;
-      const measured = Math.ceil(headerH / z + contentH + footerH + 2);
-      if (measured >= 260 && measured <= 680) {
+      const measured = Math.ceil((headerH + navH) / z + contentH + footerH + 6);
+      if (measured >= 280 && measured <= 720) {
         targetH = measured;
       }
     }
@@ -313,16 +616,22 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && showSettings) {
-      showSettings = false;
-      void syncWindowSize();
+    if (e.key === 'Escape') {
+      if (showSettings) {
+        showSettings = false;
+        void syncWindowSize();
+      } else if (reminderFormOpen) {
+        reminderFormOpen = false;
+        void syncWindowSize();
+      }
     }
   }
 
   onMount(() => {
     let cleanupEvents: (() => void) | undefined;
     let ro: ResizeObserver | undefined;
-    let midnightTimer: ReturnType<typeof setInterval> | undefined;
+    let reminderTimer: ReturnType<typeof setInterval> | undefined;
+    let icsRefreshTimer: ReturnType<typeof setInterval> | undefined;
 
     if (rootEl && typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver((entries) => {
@@ -335,9 +644,14 @@
       ro.observe(rootEl);
     }
 
+    const wheelTargets = [monthNavEl, calBodyEl].filter((el): el is HTMLElement => el !== null);
+    for (const el of wheelTargets) {
+      el.addEventListener('wheel', handleCalendarWheel, { passive: false });
+    }
+
     hoverReporter = createHoverZoneReporter(
       () => shellEl,
-      () => showSettings,
+      () => showSettings || reminderFormOpen,
     );
     hoverReporter.sync(showSettings);
 
@@ -345,10 +659,14 @@
       suiteConfig = await getSuiteConfig();
       visibleWidgets = await getVisibleWidgets();
       effectState = await applyWindowAppearance('calendar');
+      syncState = await getCachedCalendarEvents();
+
       await ensureYearLoaded(viewYear);
-      // Preload next year when in Q4 so upcoming holiday countdown crosses New Year smoothly
       if (viewMonth >= 9) {
         void ensureYearLoaded(viewYear + 1);
+      }
+      if ((suiteConfig.calendar.subscriptions ?? []).some((s) => s.enabled && s.url.trim())) {
+        void runSubscriptionSync(true);
       }
       void syncWindowSize();
       hoverReporter?.sync(showSettings);
@@ -368,32 +686,76 @@
           ) {
             void syncWindowSize();
           }
-          hoverReporter?.sync(showSettings);
+          hoverReporter?.sync(showSettings || reminderFormOpen);
         },
         onWidgetsVisibilityChanged: (ids) => {
           visibleWidgets = ids;
         },
-        onTrayRefresh: () => void ensureYearLoaded(viewYear, true),
+        onTrayRefresh: () => {
+          void ensureYearLoaded(viewYear, true);
+          if (hasEnabledSubs) void runSubscriptionSync(true);
+        },
         onHoverFadeChanged: (hovered) => {
           hoverFaded = hovered;
         },
+        onAlertAction: (ev) => {
+          if (ev.sourceWidget !== 'calendar') return;
+          stopRepeatingChime();
+          if (ev.action === 'complete') {
+            const exists = reminders.some((r) => r.id === ev.id);
+            if (exists) {
+              void updateCalendarConfig({
+                reminders: reminders.map((r) =>
+                  r.id === ev.id ? { ...r, completed: true } : r,
+                ),
+              });
+            }
+          } else if (ev.action === 'snooze') {
+            const rem = reminders.find((r) => r.id === ev.id);
+            reminderSnoozeQueue = [
+              ...reminderSnoozeQueue,
+              {
+                id: ev.id,
+                title: rem ? `${rem.title}（稍後提醒）` : '行事曆提醒',
+                subtitle: rem?.time ? `${rem.date} ${rem.time}` : selectedIso,
+                soundEnabled: rem?.soundEnabled ?? true,
+                triggerAtMs: Date.now() + 5 * 60_000,
+              },
+            ];
+          }
+        },
       });
 
-      midnightTimer = setInterval(() => {
+      reminderTimer = setInterval(() => {
         const cur = new Date();
         const iso = formatIsoDate(cur.getFullYear(), cur.getMonth(), cur.getDate());
         if (iso !== todayIso) {
           todayIso = iso;
+          todayYear = cur.getFullYear();
+          todayMonth = cur.getMonth();
         }
-      }, 60 * 1000);
+        evaluateReminderAlerts();
+      }, 15 * 1000);
+
+      // Periodic 30-minute background ICS refresh
+      icsRefreshTimer = setInterval(() => {
+        if (hasEnabledSubs) {
+          void runSubscriptionSync(true);
+        }
+      }, 30 * 60 * 1000);
     })();
 
     return () => {
+      for (const el of wheelTargets) {
+        el.removeEventListener('wheel', handleCalendarWheel);
+      }
+      stopRepeatingChime();
       hoverReporter?.destroy();
       hoverReporter = null;
       ro?.disconnect();
       cleanupEvents?.();
-      if (midnightTimer) clearInterval(midnightTimer);
+      if (reminderTimer) clearInterval(reminderTimer);
+      if (icsRefreshTimer) clearInterval(icsRefreshTimer);
     };
   });
 </script>
@@ -411,7 +773,7 @@
   <div
     bind:this={shellEl}
     class="widget-shell"
-    class:hover-faded={appearance.hoverFadeEnabled && hoverFaded && !showSettings}
+    class:hover-faded={appearance.hoverFadeEnabled && hoverFaded && !showSettings && !reminderFormOpen}
     style="zoom: {effectiveUiScale()}; {inBrowserPreview ? `width: ${BASE_WIDTH}px; height: ${computeTargetHeight()}px;` : ''}"
     onmouseenter={() => {
       if (inBrowserPreview && appearance.hoverFadeEnabled && !showSettings) {
@@ -426,13 +788,14 @@
   >
     <div class="sheen-layer" aria-hidden="true"></div>
 
+    <!-- Top Chrome Bar: Year + ROC Pill | Sync + Pin + Settings + Hide -->
     <header class="cal-header glow-scope" data-tauri-drag-region="deep">
       <div class="cal-header-left">
         {#if appearance.hoverFadeEnabled}
           <HoverDragButton compact={true} />
         {/if}
-        <div class="month-title-group hover-fade-layer">
-          <span class="month-main t-num">{viewYear}年 {viewMonth + 1}月</span>
+        <div class="year-title-group hover-fade-layer">
+          <span class="year-main t-num">{viewYear}年</span>
           {#if calConfig.showRocYear && toRocYear(viewYear) > 0}
             <span class="roc-pill t-num">民國{toRocYear(viewYear)}</span>
           {/if}
@@ -440,37 +803,24 @@
       </div>
 
       <div class="header-actions">
-        <div class="nav-pills">
+        {#if hasEnabledSubs}
           <button
             type="button"
-            class="nav-btn"
+            class="icon-btn"
+            class:spinning={syncingSubs}
             data-hover-keep="true"
-            onclick={() => void navigateMonth(-1)}
-            title="上個月"
-            aria-label="上個月"
+            onclick={() => void runSubscriptionSync(true)}
+            title={syncState.syncedAt
+              ? `同步信箱行事曆（上次：${syncState.syncedAt} · ${syncState.events.length} 筆）`
+              : '立即同步信箱行事曆'}
+            aria-label="同步信箱行事曆"
           >
-            ‹
+            <svg viewBox="0 0 18 18" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14.5 9a5.5 5.5 0 1 1-1.3-3.6" />
+              <polyline points="14.5 3.3 14.5 6.4 11.4 6.4" />
+            </svg>
           </button>
-          <button
-            type="button"
-            class="today-btn"
-            data-hover-keep="true"
-            onclick={() => void jumpToToday()}
-            title="回到今天"
-          >
-            今
-          </button>
-          <button
-            type="button"
-            class="nav-btn"
-            data-hover-keep="true"
-            onclick={() => void navigateMonth(1)}
-            title="下個月"
-            aria-label="下個月"
-          >
-            ›
-          </button>
-        </div>
+        {/if}
 
         <button
           type="button"
@@ -495,7 +845,7 @@
             showSettings = true;
             void syncWindowSize();
           }}
-          title="臺灣行事曆設定"
+          title="臺灣行事曆與信箱同步設定"
           aria-label="設定"
         >
           <svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
@@ -520,7 +870,49 @@
       </div>
     </header>
 
-    <div class="cal-body glow-scope hover-fade-layer">
+    <!-- Month Navigation Row: < 5月 >    [本月] -->
+    <div
+      bind:this={monthNavEl}
+      class="month-nav-bar glow-scope"
+      data-tauri-drag-region="deep"
+    >
+      <div class="month-stepper">
+        <button
+          type="button"
+          class="step-btn"
+          data-hover-keep="true"
+          onclick={() => void navigateMonth(-1)}
+          title="上個月（也可使用滑鼠滾輪翻頁）"
+          aria-label="上個月"
+        >
+          ‹
+        </button>
+        <span class="month-label t-num hover-fade-layer">{viewMonth + 1}月</span>
+        <button
+          type="button"
+          class="step-btn"
+          data-hover-keep="true"
+          onclick={() => void navigateMonth(1)}
+          title="下個月（也可使用滑鼠滾輪翻頁）"
+          aria-label="下個月"
+        >
+          ›
+        </button>
+      </div>
+
+      <button
+        type="button"
+        class="this-month-btn"
+        class:away={!isCurrentMonth}
+        data-hover-keep="true"
+        onclick={() => void jumpToToday()}
+        title="切回本月與今天"
+      >
+        本月
+      </button>
+    </div>
+
+    <div bind:this={calBodyEl} class="cal-body glow-scope hover-fade-layer">
       <div class="content-measure" bind:this={contentMeasureEl}>
         <div class="week-row" data-tauri-drag-region="deep">
           {#each weekdaysHeader as wk}
@@ -539,35 +931,175 @@
               class:makeup={cell.isMakeup}
               class:today={cell.isToday}
               class:selected={cell.iso === selectedIso}
-              onclick={() => (selectedIso = cell.iso)}
-              title={cell.fullDesc ? `${cell.iso} · ${cell.fullDesc}` : cell.iso}
+              onclick={() => selectDate(cell.iso)}
+              title={cell.tooltip}
             >
               <span class="day-num t-num">{cell.day}</span>
               {#if cell.badge}
                 <span class="day-tag">{cell.badge}</span>
               {/if}
+              {#if cell.dotColors.length > 0}
+                <span class="day-dots" aria-hidden="true">
+                  {#each cell.dotColors as color}
+                    <span class="day-dot" style="background: {color};"></span>
+                  {/each}
+                </span>
+              {/if}
             </button>
           {/each}
         </div>
 
-        {#if calConfig.showHolidayPanel}
-          <div class="holiday-strip card-surface" data-tauri-drag-region="deep">
-            <div class="sel-row">
-              <span class="sel-date t-num">{selectedDayDetail().display}</span>
-              {#if selectedDayDetail().isMakeup}
-                <span class="sel-badge makeup">補行上班</span>
-              {:else if selectedDayDetail().description}
-                <span class="sel-badge holiday">{selectedDayDetail().description}</span>
-              {:else if selectedDayDetail().isHoliday}
-                <span class="sel-badge holiday">例假日</span>
-              {:else}
-                <span class="sel-badge normal">上班日</span>
-              {/if}
+        {#if calConfig.showHolidayPanel || reminderFormOpen || selectedReminders.length > 0 || selectedSyncedEvents.length > 0}
+          <div class="holiday-strip card-surface">
+            <div class="sel-row" data-tauri-drag-region="deep">
+              <div class="sel-left">
+                <span class="sel-date t-num">{selectedDayDetail().display}</span>
+                {#if selectedDayDetail().isMakeup}
+                  <span class="sel-badge makeup">補行上班</span>
+                {:else if selectedDayDetail().description}
+                  <span class="sel-badge holiday">{selectedDayDetail().description}</span>
+                {:else if selectedDayDetail().isHoliday}
+                  <span class="sel-badge holiday">例假日</span>
+                {:else}
+                  <span class="sel-badge normal">上班日</span>
+                {/if}
+              </div>
+
+              <button
+                type="button"
+                class="add-rem-btn"
+                data-hover-keep="true"
+                onclick={toggleReminderForm}
+                title="於此日期新增提醒或行程"
+              >
+                {reminderFormOpen ? '收合' : '+ 提醒'}
+              </button>
             </div>
 
-            {#if nextHolidayInfo()}
+            {#if reminderFormOpen}
+              <div class="rem-form">
+                <input
+                  type="text"
+                  class="rem-input"
+                  bind:value={draftRemTitle}
+                  maxlength="40"
+                  placeholder="提醒標題（例：繳卡費、牙醫預約）"
+                  aria-label="提醒標題"
+                />
+                <div class="rem-row-2">
+                  <input
+                    type="time"
+                    class="rem-time t-num"
+                    bind:value={draftRemTime}
+                    title="提醒時間（留空為全天）"
+                    aria-label="提醒時間"
+                  />
+                  <select
+                    class="rem-select"
+                    bind:value={draftRemNotifyMins}
+                    disabled={!draftRemTime}
+                    aria-label="提前提醒"
+                  >
+                    <option value={0}>準時提醒</option>
+                    <option value={5}>5 分前</option>
+                    <option value={15}>15 分前</option>
+                    <option value={30}>30 分前</option>
+                  </select>
+                  <label class="rem-sound-chk" title="到期播放提醒鈴聲">
+                    <input type="checkbox" bind:checked={draftRemSound} />
+                    <span>鈴聲</span>
+                  </label>
+                </div>
+                <input
+                  type="text"
+                  class="rem-input"
+                  bind:value={draftRemNote}
+                  maxlength="80"
+                  placeholder="備註（選填）"
+                  aria-label="備註"
+                />
+                <div class="rem-actions">
+                  <button type="button" class="rem-btn ghost" onclick={toggleReminderForm}>
+                    取消
+                  </button>
+                  {#if (calConfig.quickCalendarProvider ?? 'google') !== 'none'}
+                    <button
+                      type="button"
+                      class="rem-btn secondary"
+                      disabled={!draftRemTitle.trim()}
+                      onclick={() => void saveNewReminder(true)}
+                      title="儲存本地提醒並開啟信箱行事曆填入"
+                    >
+                      存並加入 {calConfig.quickCalendarProvider === 'outlook' ? 'Outlook' : 'Google'}
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    class="rem-btn primary"
+                    disabled={!draftRemTitle.trim()}
+                    onclick={() => void saveNewReminder(false)}
+                  >
+                    儲存
+                  </button>
+                </div>
+              </div>
+            {/if}
+
+            {#if selectedReminders.length > 0 || selectedSyncedEvents.length > 0}
+              <div class="day-events-scroll thin-scroll">
+                {#each selectedReminders as rem (rem.id)}
+                  <div class="event-row" class:done={rem.completed}>
+                    <input
+                      type="checkbox"
+                      class="rem-check"
+                      checked={rem.completed}
+                      onchange={() => void toggleReminderCompleted(rem.id)}
+                      aria-label="標記完成"
+                    />
+                    <span class="ev-time t-num">{rem.time || '全天'}</span>
+                    <span class="ev-title" title={rem.note ? `${rem.title}：${rem.note}` : rem.title}>
+                      {rem.title}
+                    </span>
+                    {#if (calConfig.quickCalendarProvider ?? 'google') !== 'none'}
+                      <button
+                        type="button"
+                        class="ev-icon-btn"
+                        onclick={() => openExternalCalendarForReminder(rem)}
+                        title="同步寫入 {calConfig.quickCalendarProvider === 'outlook' ? 'Outlook' : 'Google'} 行事曆"
+                        aria-label="寫入外部行事曆"
+                      >
+                        ↗
+                      </button>
+                    {/if}
+                    <button
+                      type="button"
+                      class="ev-icon-btn danger"
+                      onclick={() => void deleteReminder(rem.id)}
+                      title="刪除提醒"
+                      aria-label="刪除提醒"
+                    >
+                      ×
+                    </button>
+                  </div>
+                {/each}
+
+                {#each selectedSyncedEvents as ev (ev.uid)}
+                  <div
+                    class="event-row synced"
+                    title="{ev.subscriptionName}{ev.location ? ` · ${ev.location}` : ''}{ev.description ? `\n${ev.description}` : ''}"
+                  >
+                    <span class="ev-color-bar" style="background: {ev.color};"></span>
+                    <span class="ev-time t-num">{ev.allDay ? '全天' : ev.startTime || ''}</span>
+                    <span class="ev-title">{ev.title}</span>
+                    <span class="ev-source">{ev.subscriptionName}</span>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+
+            {#if calConfig.showHolidayPanel && nextHolidayInfo()}
               {@const next = nextHolidayInfo()!}
-              <div class="countdown-row t-caption">
+              <div class="countdown-row t-caption" data-tauri-drag-region="deep">
                 <span class="cd-label">下個國定假日</span>
                 <span class="cd-val t-num">
                   <strong>{next.name}</strong>
@@ -584,6 +1116,8 @@
       <span class="t-caption">
         {#if loading}
           更新臺灣行事曆中...
+        {:else if hasEnabledSubs}
+          {syncingSubs ? '同步信箱行事曆中...' : `已連結 ${subscriptions.filter((s) => s.enabled).length} 個信箱行事曆`}
         {:else if currentYearData}
           {currentYearData.source}
         {:else}
@@ -598,7 +1132,10 @@
         globalSettings={suiteConfig.global}
         calendarConfig={suiteConfig.calendar}
         {visibleWidgets}
+        {syncState}
+        syncing={syncingSubs}
         onUpdateCalendar={(patch) => void updateCalendarConfig(patch)}
+        onSyncSubscriptions={() => void runSubscriptionSync(true)}
         onOpenGlobalCenter={() => void openSettingsCenter()}
         onSetWidgetVisible={(id, visible) => void handleSetWidgetVisible(id, visible)}
         onClose={() => {
@@ -652,11 +1189,12 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    padding: 9px 11px 6px;
+    padding: 8px 11px 3px;
     cursor: grab;
   }
 
-  .cal-header:active {
+  .cal-header:active,
+  .month-nav-bar:active {
     cursor: grabbing;
   }
 
@@ -667,18 +1205,18 @@
     min-width: 0;
   }
 
-  .month-title-group {
+  .year-title-group {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     min-width: 0;
   }
 
-  .month-main {
+  .year-main {
     font-family: var(--font-display);
-    font-size: calc(1rem * var(--font-scale));
-    font-weight: 700;
-    color: var(--text-primary);
+    font-size: calc(0.84rem * var(--font-scale));
+    font-weight: 650;
+    color: var(--text-secondary);
     white-space: nowrap;
   }
 
@@ -699,41 +1237,109 @@
     flex-shrink: 0;
   }
 
-  .nav-pills {
+  .icon-btn.spinning svg {
+    animation: spin-sync 900ms linear infinite;
+  }
+
+  @keyframes spin-sync {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  /* ── Month Navigation Bar: < 5月 >    [本月] ── */
+  .month-nav-bar {
+    position: relative;
+    z-index: 9;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 11px 5px;
+    cursor: grab;
+  }
+
+  .month-stepper {
     display: inline-flex;
     align-items: center;
-    gap: 1px;
-    padding: 1px;
-    border-radius: var(--radius-pill);
-    background: var(--surface-pill);
-    border: 1px solid var(--border-inner);
-    margin-right: 3px;
+    gap: 4px;
   }
 
-  .nav-btn,
-  .today-btn {
-    border: none;
-    background: transparent;
+  .step-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 1px solid var(--border-inner);
+    border-radius: 50%;
+    background: var(--surface-pill);
     color: var(--text-secondary);
     font-family: inherit;
-    font-size: var(--fs-caption);
+    font-size: 14px;
     font-weight: 650;
-    height: 22px;
-    padding: 0 6px;
-    border-radius: calc(var(--radius-pill) - 2px);
+    line-height: 1;
+    padding: 0 0 1px;
     cursor: pointer;
-    transition: background 130ms ease, color 130ms ease;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease, transform 90ms ease;
   }
 
-  .nav-btn:hover,
-  .today-btn:hover {
+  .step-btn:hover {
     background: var(--surface-hover);
+    border-color: var(--border-outer);
     color: var(--text-primary);
   }
 
-  .today-btn {
+  .step-btn:active {
+    transform: scale(0.92);
+  }
+
+  .month-label {
+    min-width: 42px;
+    text-align: center;
+    font-family: var(--font-display);
+    font-size: calc(1.08rem * var(--font-scale));
+    font-weight: 700;
+    color: var(--text-primary);
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+
+  .this-month-btn {
+    border: 1px solid var(--border-inner);
+    background: var(--surface-pill);
+    color: var(--text-secondary);
+    font-family: inherit;
     font-size: var(--fs-micro);
+    font-weight: 650;
+    padding: 3px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 130ms ease, color 130ms ease, border-color 130ms ease, transform 90ms ease;
+  }
+
+  .this-month-btn:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+    border-color: var(--border-outer);
+  }
+
+  .this-month-btn.away {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent-primary) 45%, transparent);
     color: var(--accent-primary);
+  }
+
+  .this-month-btn.away:hover {
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
+  }
+
+  .this-month-btn:active {
+    transform: scale(0.94);
   }
 
   .cal-body {
@@ -741,7 +1347,7 @@
     z-index: 2;
     flex: 1;
     min-height: 0;
-    padding: 2px 11px 6px;
+    padding: 1px 11px 6px;
   }
 
   .content-measure {
@@ -759,7 +1365,6 @@
   }
 
   .week-row:active,
-  .holiday-strip:active,
   .cal-footer:active {
     cursor: grabbing;
   }
@@ -787,8 +1392,8 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    min-height: 40px;
-    padding: 3px 1px;
+    min-height: 41px;
+    padding: 2px 1px 4px;
     border-radius: calc(var(--radius-card) - 2px);
     border: 1px solid transparent;
     background: transparent;
@@ -851,7 +1456,7 @@
   }
 
   .day-tag {
-    font-size: calc(0.56rem * var(--font-scale));
+    font-size: calc(0.55rem * var(--font-scale));
     font-weight: 650;
     line-height: 1.05;
     color: var(--calendar-holiday);
@@ -861,12 +1466,30 @@
     white-space: nowrap;
   }
 
+  .day-dots {
+    position: absolute;
+    bottom: 2px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .day-dot {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+  }
+
+  .day-cell.today .day-dot {
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+  }
+
+  /* ── Selected Day Detail + Reminders & Email Events ── */
   .holiday-strip {
     padding: 7px 10px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    cursor: grab;
+    gap: 5px;
   }
 
   .sel-row {
@@ -874,19 +1497,32 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+    cursor: grab;
+  }
+
+  .sel-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
   }
 
   .sel-date {
     font-size: var(--fs-caption);
     font-weight: 650;
     color: var(--text-primary);
+    white-space: nowrap;
   }
 
   .sel-badge {
     font-size: var(--fs-micro);
     font-weight: 650;
-    padding: 1px 7px;
+    padding: 1px 6px;
     border-radius: 999px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 108px;
   }
 
   .sel-badge.holiday {
@@ -904,6 +1540,229 @@
     color: var(--text-secondary);
   }
 
+  .add-rem-btn {
+    border: 1px solid var(--border-inner);
+    background: var(--accent-soft);
+    color: var(--accent-primary);
+    font-family: inherit;
+    font-size: var(--fs-micro);
+    font-weight: 650;
+    padding: 2px 8px;
+    border-radius: 999px;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 120ms ease, color 120ms ease;
+  }
+
+  .add-rem-btn:hover {
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
+  }
+
+  .rem-form {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-top: 4px;
+    border-top: 1px solid var(--border-inner);
+  }
+
+  .rem-input {
+    width: 100%;
+    padding: 5px 8px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-outer);
+    background: var(--surface-pill);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--fs-caption);
+    outline: none;
+  }
+
+  .rem-input:focus,
+  .rem-time:focus,
+  .rem-select:focus {
+    border-color: var(--accent-primary);
+  }
+
+  .rem-row-2 {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .rem-time {
+    width: 96px;
+    padding: 4px 6px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-outer);
+    background: var(--surface-pill);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: var(--fs-micro);
+    outline: none;
+  }
+
+  .rem-select {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 6px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-outer);
+    background: var(--surface-pill);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--fs-micro);
+    outline: none;
+  }
+
+  .rem-select:disabled {
+    opacity: 0.45;
+  }
+
+  .rem-sound-chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: var(--fs-micro);
+    color: var(--text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .rem-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 5px;
+  }
+
+  .rem-btn {
+    border: 1px solid transparent;
+    border-radius: 999px;
+    padding: 3px 9px;
+    font-family: inherit;
+    font-size: var(--fs-micro);
+    font-weight: 650;
+    cursor: pointer;
+  }
+
+  .rem-btn.ghost {
+    background: var(--surface-pill);
+    border-color: var(--border-inner);
+    color: var(--text-secondary);
+  }
+
+  .rem-btn.secondary {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent-primary) 40%, transparent);
+    color: var(--accent-primary);
+  }
+
+  .rem-btn.primary {
+    background: var(--accent-primary);
+    color: var(--accent-contrast);
+  }
+
+  .rem-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .day-events-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-height: 112px;
+    overflow-y: auto;
+    padding-top: 4px;
+    border-top: 1px solid var(--border-inner);
+  }
+
+  .event-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 5px;
+    border-radius: calc(var(--radius-card) - 4px);
+    background: var(--surface-pill);
+    font-size: var(--fs-micro);
+  }
+
+  .event-row.done {
+    opacity: 0.55;
+  }
+
+  .event-row.done .ev-title {
+    text-decoration: line-through;
+  }
+
+  .rem-check {
+    width: 12px;
+    height: 12px;
+    margin: 0;
+    accent-color: var(--accent-primary);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .ev-color-bar {
+    width: 3px;
+    height: 12px;
+    border-radius: 999px;
+    flex-shrink: 0;
+  }
+
+  .ev-time {
+    color: var(--accent-primary);
+    font-weight: 650;
+    flex-shrink: 0;
+    font-size: 10px;
+  }
+
+  .ev-title {
+    flex: 1;
+    min-width: 0;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ev-source {
+    font-size: 9.5px;
+    color: var(--text-muted);
+    max-width: 68px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .ev-icon-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 1;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    cursor: pointer;
+    padding: 0;
+    flex-shrink: 0;
+  }
+
+  .ev-icon-btn:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
+
+  .ev-icon-btn.danger:hover {
+    background: var(--close-hover-bg, rgba(239, 68, 68, 0.22));
+    color: var(--close-hover-fg, #fca5a5);
+  }
+
   .countdown-row {
     display: flex;
     align-items: center;
@@ -911,6 +1770,7 @@
     gap: 6px;
     border-top: 1px solid var(--border-inner);
     padding-top: 4px;
+    cursor: grab;
   }
 
   .cd-label {

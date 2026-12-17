@@ -72,6 +72,12 @@
   style="--led-color: {ledColor}; --led-glow: {Math.max(0.2, glowStrength)};"
 >
   <div class="digits-row">
+    {#if showAmPm}
+      <div class="ampm-left">
+        <span class="ampm-tag" class:zh={amPmStyle === 'zh'}>{ampm}</span>
+      </div>
+    {/if}
+
     <!-- Hours -->
     {#each [hh[0], hh[1]] as ch}
       <svg class="seg-digit" viewBox="0 0 40 72" aria-hidden="true">
@@ -105,10 +111,7 @@
     {/each}
 
     {#if showSeconds}
-      <div class="sec-group" class:no-ampm={!showAmPm}>
-        {#if showAmPm}
-          <span class="ampm-tag" class:zh={amPmStyle === 'zh'}>{ampm}</span>
-        {/if}
+      <div class="sec-group">
         <div class="sec-digits">
           {#each [ss[0], ss[1]] as ch}
             <svg class="seg-digit sec" viewBox="0 0 40 72" aria-hidden="true">
@@ -122,10 +125,6 @@
             </svg>
           {/each}
         </div>
-      </div>
-    {:else if showAmPm}
-      <div class="ampm-standalone">
-        <span class="ampm-tag standalone" class:zh={amPmStyle === 'zh'}>{ampm}</span>
       </div>
     {/if}
   </div>
@@ -144,7 +143,7 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    padding: 12px 16px;
+    padding: 12px 14px;
   }
 
   .digits-row {
@@ -201,50 +200,41 @@
       0 0 calc(14px * var(--led-glow)) color-mix(in srgb, var(--led-color) 55%, transparent);
   }
 
+  .ampm-left {
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    height: 64px;
+    margin-right: 2px;
+    padding-bottom: 5px;
+    flex-shrink: 0;
+  }
+
   .sec-group {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    justify-content: space-between;
-    height: 64px;
-    margin-left: 4px;
-  }
-
-  .sec-group.no-ampm {
-    justify-content: flex-end;
-  }
-
-  .ampm-standalone {
-    display: flex;
-    flex-direction: column;
     justify-content: flex-end;
     height: 64px;
-    margin-left: 4px;
-    padding-bottom: 5px;
+    margin-left: 3px;
   }
 
   .ampm-tag {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 700;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.04em;
+    line-height: 1;
     color: var(--led-color);
-    opacity: 0.88;
+    opacity: 0.86;
     white-space: nowrap;
     text-shadow: 0 0 calc(8px * var(--led-glow)) color-mix(in srgb, var(--led-color) 70%, transparent);
   }
 
-  .ampm-tag.standalone {
-    font-size: 13px;
-    padding: 2px 6px;
-    border-radius: 5px;
-    border: 1px solid color-mix(in srgb, var(--led-color) 36%, transparent);
-    background: color-mix(in srgb, var(--led-color) 10%, transparent);
-  }
-
   .ampm-tag.zh {
     font-family: var(--font-body);
-    letter-spacing: 0.04em;
+    font-size: 10.5px;
+    letter-spacing: 0.02em;
   }
 
   .sec-digits {

@@ -3,7 +3,10 @@ pub mod settings;
 pub mod updater;
 pub mod weather;
 
-pub use calendar::{CalendarDayInfo, CalendarYearData};
+pub use calendar::{
+    AlarmAlertPayload, AlertActionPayload, CalendarDayInfo, CalendarReminder,
+    CalendarSubscription, CalendarSyncResult, CalendarYearData, SyncedCalendarEvent,
+};
 pub use settings::{
     AlarmItem, AppearanceOverrides, BackdropMode, CalendarWidgetConfig, ClockStyle,
     ClockWidgetConfig, CornerStyle, CountdownItem, GlobalSettings, InteractiveRect,

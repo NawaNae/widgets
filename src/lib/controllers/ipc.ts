@@ -2,7 +2,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 
-import type { CalendarYearData } from '../models/calendar';
+import type {
+  AlarmAlertPayload,
+  AlertActionPayload,
+  CalendarSyncResult,
+  CalendarYearData,
+} from '../models/calendar';
 import {
   DEFAULT_CALENDAR_CONFIG,
   DEFAULT_CLOCK_CONFIG,
@@ -270,6 +275,22 @@ export async function getTaiwanCalendarYear(
   return invoke<CalendarYearData>('get_taiwan_calendar_year', { year, forceRefresh });
 }
 
+export async function getCachedCalendarEvents(): Promise<CalendarSyncResult> {
+  if (!isTauriRuntime()) {
+    return { events: [], syncedAt: '', errors: [] };
+  }
+  return invoke<CalendarSyncResult>('get_cached_calendar_events');
+}
+
+export async function syncCalendarSubscriptions(
+  forceRefresh = true,
+): Promise<CalendarSyncResult> {
+  if (!isTauriRuntime()) {
+    return { events: [], syncedAt: '預覽模式', errors: [] };
+  }
+  return invoke<CalendarSyncResult>('sync_calendar_subscriptions', { forceRefresh });
+}
+
 // ── Settings Controller IPC ──────────────────────────────────────────────────
 
 export async function getSuiteConfig(): Promise<SuiteConfig> {
@@ -474,6 +495,23 @@ export async function openSettingsCenter(): Promise<void> {
   return invoke<void>('open_settings_center');
 }
 
+export async function showAlertWindow(payload: AlarmAlertPayload): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('show_alert_window', { payload });
+}
+
+export async function getActiveAlert(): Promise<AlarmAlertPayload | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<AlarmAlertPayload | null>('get_active_alert');
+}
+
+export async function respondAlert(
+  action: AlertActionPayload['action'],
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('respond_alert', { action });
+}
+
 export async function hideToTray(): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke<void>('hide_to_tray');
@@ -519,6 +557,8 @@ export async function listenSuiteEvents(handlers: {
   onHoverFadeChanged?: (hovered: boolean) => void;
   onUpdateStatus?: (result: UpdateCheckResult) => void;
   onFocusSettingsSection?: (section: string) => void;
+  onAlertPayload?: (payload: AlarmAlertPayload) => void;
+  onAlertAction?: (payload: AlertActionPayload) => void;
 }): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
   const unsubs: Array<() => void> = [];
@@ -561,6 +601,21 @@ export async function listenSuiteEvents(handlers: {
     unsubs.push(
       await listen<string>('settings-center-focus-section', (ev) => {
         handlers.onFocusSettingsSection?.(ev.payload);
+      }),
+    );
+  }
+  if (handlers.onAlertPayload) {
+    const win = getCurrentWindow();
+    unsubs.push(
+      await win.listen<AlarmAlertPayload>('alert-payload-updated', (ev) => {
+        handlers.onAlertPayload?.(ev.payload);
+      }),
+    );
+  }
+  if (handlers.onAlertAction) {
+    unsubs.push(
+      await listen<AlertActionPayload>('alert-action', (ev) => {
+        handlers.onAlertAction?.(ev.payload);
       }),
     );
   }

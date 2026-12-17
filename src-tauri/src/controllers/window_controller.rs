@@ -8,12 +8,16 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::controllers::settings_controller::{resolve_for_widget, SETTINGS_UPDATED_EVENT};
 use crate::controllers::AppState;
+use crate::models::{AlarmAlertPayload, AlertActionPayload};
 use crate::services::config_store::persist_suite_config;
 use crate::services::window_effects::{apply_click_through, apply_window_effects};
 use crate::widgets::{builtin_widgets, find_widget, WidgetDescriptor};
 
 pub const SETTINGS_CENTER_LABEL: &str = "settings-center";
+pub const ALERT_POPUP_LABEL: &str = "alert-popup";
 pub const WIDGETS_VISIBILITY_EVENT: &str = "widgets-visibility-changed";
+pub const ALERT_PAYLOAD_EVENT: &str = "alert-payload-updated";
+pub const ALERT_ACTION_EVENT: &str = "alert-action";
 
 /// Managed handles to native system tray checkable menu items so visibility & click-through
 /// stay synchronized regardless of whether toggled from the tray, settings, or window buttons.
@@ -237,6 +241,125 @@ pub fn ensure_settings_center_window(app: &AppHandle) -> Result<(), String> {
 pub fn open_settings_center_with_section(app: &AppHandle, section: &str) -> Result<(), String> {
     ensure_settings_center_window(app)?;
     let _ = app.emit("settings-center-focus-section", section);
+    Ok(())
+}
+
+/// Show (or update) the dedicated unclipped floating alert window for alarms, timers, and calendar reminders.
+pub async fn ensure_alert_popup_window(
+    app: &AppHandle,
+    payload: AlarmAlertPayload,
+) -> Result<(), String> {
+    {
+        let st = app.state::<AppState>();
+        *st.active_alert.write().await = Some(payload.clone());
+    }
+
+    if let Some(win) = app.get_webview_window(ALERT_POPUP_LABEL) {
+        if let Some(st) = app.try_state::<AppState>() {
+            if let Ok(cfg) = st.config.try_read() {
+                let resolved = resolve_for_widget(&cfg, ALERT_POPUP_LABEL);
+                let _ = apply_window_effects(&win, &resolved, false);
+            }
+        }
+        let _ = win.set_always_on_top(true);
+        let _ = apply_click_through(&win, false);
+        let _ = win.center();
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        let _ = win.emit(ALERT_PAYLOAD_EVENT, &payload);
+        return Ok(());
+    }
+
+    let url = WebviewUrl::App("index.html?view=alert".into());
+    let win = WebviewWindowBuilder::new(app, ALERT_POPUP_LABEL, url)
+        .title("提醒通知")
+        .inner_size(336.0, 224.0)
+        .min_inner_size(300.0, 196.0)
+        .max_inner_size(420.0, 320.0)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .background_color(Color(0, 0, 0, 0))
+        .shadow(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .center()
+        .build()
+        .map_err(|e| format!("開啟提醒視窗失敗: {}", e))?;
+
+    if let Some(st) = app.try_state::<AppState>() {
+        if let Ok(cfg) = st.config.try_read() {
+            let resolved = resolve_for_widget(&cfg, ALERT_POPUP_LABEL);
+            let _ = apply_window_effects(&win, &resolved, false);
+        }
+    }
+    let _ = win.set_always_on_top(true);
+    let _ = win.set_focus();
+
+    let win_clone = win.clone();
+    let app_handle = app.clone();
+    win.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = win_clone.hide();
+            let handle = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let st = handle.state::<AppState>();
+                let prev = st.active_alert.write().await.take();
+                if let Some(alert) = prev {
+                    let _ = handle.emit(
+                        ALERT_ACTION_EVENT,
+                        AlertActionPayload {
+                            action: "dismiss".to_string(),
+                            id: alert.id,
+                            kind: alert.kind,
+                            source_widget: alert.source_widget,
+                        },
+                    );
+                }
+            });
+        }
+    });
+
+    let _ = win.emit(ALERT_PAYLOAD_EVENT, &payload);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn show_alert_window(
+    payload: AlarmAlertPayload,
+    app: AppHandle,
+) -> Result<(), String> {
+    ensure_alert_popup_window(&app, payload).await
+}
+
+#[tauri::command]
+pub async fn get_active_alert(state: State<'_, AppState>) -> Result<Option<AlarmAlertPayload>, String> {
+    Ok(state.active_alert.read().await.clone())
+}
+
+#[tauri::command]
+pub async fn respond_alert(
+    action: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let prev = state.active_alert.write().await.take();
+    if let Some(win) = app.get_webview_window(ALERT_POPUP_LABEL) {
+        let _ = win.hide();
+    }
+    if let Some(alert) = prev {
+        let _ = app.emit(
+            ALERT_ACTION_EVENT,
+            AlertActionPayload {
+                action,
+                id: alert.id,
+                kind: alert.kind,
+                source_widget: alert.source_widget,
+            },
+        );
+    }
     Ok(())
 }
 

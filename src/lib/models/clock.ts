@@ -90,7 +90,7 @@ export const CLOCK_FORMAT_PRESETS: Array<{
   },
   {
     label: '12小時 (AM/PM)',
-    timeFormat: 'hh:mm:ss TT',
+    timeFormat: 'TT hh:mm:ss',
     dateFormat: 'yyyy/MM/dd dddd',
     use24Hour: false,
     showAmPm: true,
