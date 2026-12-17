@@ -263,6 +263,7 @@
         weather: '天氣小工具',
         calendar: '行事曆',
         clock: '桌面時鐘',
+        market: '台美股看盤',
         all: '全部設定',
       };
       storageMsg = `已將「${labelMap[section]}」還原為版本預設值（已自動留存安全備份）。`;
@@ -298,6 +299,7 @@
       weather: '氣象區與天氣',
       calendar: '行事曆',
       clock: '桌面時鐘',
+      market: '台美股看盤',
       openWidgets: '開啟視窗',
       widgetOverrides: '獨立覆寫',
     };
@@ -308,6 +310,7 @@
     if (id === 'weather') return config.weather.overrides.enabled;
     if (id === 'calendar') return config.calendar.overrides.enabled;
     if (id === 'clock') return config.clock.overrides.enabled;
+    if (id === 'market') return config.market.overrides.enabled;
     return false;
   }
 
@@ -929,6 +932,7 @@
                 { id: 'weather', label: '天氣' },
                 { id: 'calendar', label: '行事曆' },
                 { id: 'clock', label: '時鐘' },
+                { id: 'market', label: '台美股' },
               ] as item (item.id)}
                 <button
                   type="button"

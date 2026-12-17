@@ -45,6 +45,7 @@
     { id: 'weather', label: '臺灣天氣' },
     { id: 'calendar', label: '臺灣行事曆' },
     { id: 'clock', label: '桌面時鐘' },
+    { id: 'market', label: '台美股看盤' },
   ] as const;
 
   const PROVIDERS: Array<{ id: CalendarProviderId; label: string; hint: string }> = [
@@ -598,7 +599,7 @@
 
   .quick-launch-row {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 5px;
     flex-shrink: 0;
   }

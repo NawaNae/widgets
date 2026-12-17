@@ -28,10 +28,14 @@ use crate::services::window_effects::{apply_click_through, apply_window_effects}
 pub const SETTINGS_UPDATED_EVENT: &str = "suite-config-updated";
 
 pub fn resolve_for_widget(cfg: &SuiteConfig, widget_id: &str) -> ResolvedAppearance {
+    if widget_id.starts_with("widget-ticker-") || widget_id == "ticker" {
+        return cfg.global.resolve(&cfg.market.overrides);
+    }
     match widget_id {
         "weather" | "main" => cfg.global.resolve(&cfg.weather.overrides),
         "calendar" | "widget-calendar" => cfg.global.resolve(&cfg.calendar.overrides),
         "clock" | "widget-clock" => cfg.global.resolve(&cfg.clock.overrides),
+        "market" | "widget-market" => cfg.global.resolve(&cfg.market.overrides),
         "settings-center" => {
             let mut r = cfg.global.resolve(&AppearanceOverrides::default());
             if r.backdrop_mode == crate::models::BackdropMode::TransparentGlow {
@@ -395,6 +399,10 @@ pub async fn set_widget_always_on_top(
         .set_always_on_top(enabled)
         .map_err(|e| format!("設定視窗置頂失敗: {}", e))?;
 
+    if widget_id.starts_with("widget-ticker-") || widget_id == "ticker" {
+        return Ok(());
+    }
+
     let updated = {
         let mut guard = state.config.write().await;
         match widget_id.as_str() {
@@ -406,6 +414,9 @@ pub async fn set_widget_always_on_top(
             }
             "clock" | "widget-clock" if guard.clock.overrides.enabled => {
                 guard.clock.overrides.always_on_top = Some(enabled);
+            }
+            "market" | "widget-market" if guard.market.overrides.enabled => {
+                guard.market.overrides.always_on_top = Some(enabled);
             }
             _ => {
                 guard.global.always_on_top = enabled;

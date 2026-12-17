@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::models::calendar::{CalendarReminder, CalendarSubscription};
+use crate::models::market::MarketWidgetConfig;
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 5;
 pub const USER_SETTINGS_FORMAT_ID: &str = "taiwan-widget-suite-user-settings";
@@ -540,6 +541,7 @@ pub struct SuiteConfig {
     pub weather: WeatherWidgetConfig,
     pub calendar: CalendarWidgetConfig,
     pub clock: ClockWidgetConfig,
+    pub market: MarketWidgetConfig,
     /// List of widget IDs to automatically restore on app launch.
     pub open_widgets: Vec<String>,
     /// Reserved per-widget override store for future tools.
@@ -554,6 +556,7 @@ impl Default for SuiteConfig {
             weather: WeatherWidgetConfig::default(),
             calendar: CalendarWidgetConfig::default(),
             clock: ClockWidgetConfig::default(),
+            market: MarketWidgetConfig::default(),
             open_widgets: vec!["weather".to_string()],
             widget_overrides: HashMap::new(),
         }

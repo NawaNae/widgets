@@ -1,4 +1,5 @@
 pub mod calendar_controller;
+pub mod market_controller;
 pub mod settings_controller;
 pub mod update_controller;
 pub mod weather_controller;
@@ -19,6 +20,7 @@ use crate::services::aqi_client::AqiClient;
 use crate::services::calendar_client::CalendarClient;
 use crate::services::cwa_client::CwaClient;
 use crate::services::ics_client::IcsClient;
+use crate::services::market_client::MarketClient;
 
 /// Per-window interactive bounding boxes reported by the View so hover-fade mode
 /// keeps buttons & drag handles clickable while non-button faded areas pass clicks through.
@@ -36,6 +38,7 @@ pub struct AppState {
     pub aqi: AqiClient,
     pub calendar: CalendarClient,
     pub ics: IcsClient,
+    pub market: MarketClient,
     pub config: Arc<RwLock<SuiteConfig>>,
     /// Layer 3 sparse user settings document (`user-settings.json`) synced with `config`.
     pub user_doc: Arc<RwLock<UserSettingsDocument>>,

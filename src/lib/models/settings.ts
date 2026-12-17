@@ -3,6 +3,7 @@ import type {
   CalendarSubscription,
   QuickCalendarProvider,
 } from './calendar';
+import { DEFAULT_MARKET_CONFIG, type MarketWidgetConfig } from './market';
 
 export type ThemeId =
   | 'win11-acrylic'
@@ -50,7 +51,7 @@ export interface ConfigBackupInfo {
 }
 
 export type ImportSettingsMode = 'all' | 'appearance-only';
-export type ResetSettingsSection = 'appearance' | 'weather' | 'calendar' | 'clock' | 'all';
+export type ResetSettingsSection = 'appearance' | 'weather' | 'calendar' | 'clock' | 'market' | 'all';
 
 export interface ConfigStorageStatus {
   configDir: string;
@@ -237,6 +238,7 @@ export interface SuiteConfig {
   weather: WeatherWidgetConfig;
   calendar: CalendarWidgetConfig;
   clock: ClockWidgetConfig;
+  market: MarketWidgetConfig;
   openWidgets: string[];
   widgetOverrides: Record<string, AppearanceOverrides>;
 }
@@ -368,7 +370,7 @@ export const DEFAULT_CLOCK_CONFIG: ClockWidgetConfig = {
 };
 
 export const DEFAULT_SUITE_CONFIG: SuiteConfig = {
-  schemaVersion: 4,
+  schemaVersion: 5,
   global: { ...DEFAULT_GLOBAL_SETTINGS, update: { ...DEFAULT_UPDATE_SETTINGS } },
   weather: { ...DEFAULT_WEATHER_CONFIG, overrides: { ...DEFAULT_OVERRIDES } },
   calendar: {
@@ -382,6 +384,14 @@ export const DEFAULT_SUITE_CONFIG: SuiteConfig = {
     alarms: [],
     timers: DEFAULT_CLOCK_CONFIG.timers.map((t) => ({ ...t })),
     stopwatches: DEFAULT_CLOCK_CONFIG.stopwatches.map((s) => ({ ...s })),
+    overrides: { ...DEFAULT_OVERRIDES },
+  },
+  market: {
+    ...DEFAULT_MARKET_CONFIG,
+    indices: DEFAULT_MARKET_CONFIG.indices.map((i) => ({ ...i })),
+    watchlist: DEFAULT_MARKET_CONFIG.watchlist.map((w) => ({ ...w })),
+    visibleMas: [...DEFAULT_MARKET_CONFIG.visibleMas],
+    pinnedTickers: [],
     overrides: { ...DEFAULT_OVERRIDES },
   },
   openWidgets: ['weather'],

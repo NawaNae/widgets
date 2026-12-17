@@ -1,4 +1,5 @@
 pub mod calendar;
+pub mod market;
 pub mod settings;
 pub mod updater;
 pub mod weather;
@@ -7,6 +8,11 @@ pub mod window_state;
 pub use calendar::{
     AlarmAlertPayload, AlertActionPayload, CalendarDayInfo, CalendarReminder,
     CalendarSubscription, CalendarSyncResult, CalendarYearData, SyncedCalendarEvent,
+};
+pub use market::{
+    ticker_window_label, ChartTimeframe, IndicatorBundle, MaSeries, MarketColorScheme,
+    MarketOverviewBundle, MarketRegion, MarketWidgetConfig, OhlcvBar, PinnedTickerWindow,
+    QuoteSnapshot, TickerChartBundle, TickerSearchItem, WatchlistItem,
 };
 pub use settings::{
     AlarmItem, AppearanceOverrides, BackdropMode, CalendarWidgetConfig, CatalogPalettePreset,

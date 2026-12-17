@@ -6,6 +6,8 @@ pub mod cwa_client;
 pub mod defaults_pusher;
 pub mod geolocation;
 pub mod ics_client;
+pub mod indicators;
+pub mod market_client;
 pub mod taiwan_geo;
 pub mod updater_service;
 pub mod window_effects;

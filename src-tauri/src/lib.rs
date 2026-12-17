@@ -19,6 +19,10 @@ use tokio::sync::{Mutex as TokioMutex, RwLock};
 use crate::controllers::calendar_controller::{
     get_cached_calendar_events, get_taiwan_calendar_year, sync_calendar_subscriptions,
 };
+use crate::controllers::market_controller::{
+    get_market_overview, get_ticker_chart, open_ticker_window, save_market_config, search_tickers,
+    set_ticker_window_pinned,
+};
 use crate::controllers::settings_controller::{
     apply_window_appearance, clock_config_wants_circular, effective_circular_mask,
     export_user_settings, get_config_storage_status, get_suite_config, import_user_settings,
@@ -36,11 +40,11 @@ use crate::controllers::weather_controller::{
 };
 use crate::controllers::window_controller::{
     close_current_window, collect_visible_widgets, ensure_settings_center_window,
-    ensure_widget_window, get_active_alert, get_visible_widgets, hide_to_tray, list_widgets,
-    open_external_url, open_settings_center, open_settings_center_with_section, open_widget,
-    quit_app, record_open_widget, respond_alert, restore_saved_window_position,
-    schedule_window_geometry_save, set_widget_visible, show_alert_window, sync_tray_menu_state,
-    toggle_widget, toggle_widget_window, TrayMenuState,
+    ensure_ticker_window, ensure_widget_window, get_active_alert, get_visible_widgets,
+    hide_to_tray, list_widgets, open_external_url, open_settings_center,
+    open_settings_center_with_section, open_widget, quit_app, record_open_widget, respond_alert,
+    restore_saved_window_position, schedule_window_geometry_save, set_widget_visible,
+    show_alert_window, sync_tray_menu_state, toggle_widget, toggle_widget_window, TrayMenuState,
 };
 use crate::controllers::AppState;
 use crate::models::{HoverFadeScope, ResolvedAppearance};
@@ -49,6 +53,7 @@ use crate::services::calendar_client::CalendarClient;
 use crate::services::config_store::load_config_bundle;
 use crate::services::cwa_client::CwaClient;
 use crate::services::ics_client::IcsClient;
+use crate::services::market_client::MarketClient;
 use crate::services::updater_service::{cleanup_previous_update_artifacts, current_app_version};
 use crate::services::window_effects::{
     apply_click_through, apply_window_effects, query_cursor_in_window, set_hover_acrylic_suppressed,
@@ -279,7 +284,8 @@ pub fn run() {
         cwa: CwaClient::new(http.clone()),
         aqi: AqiClient::new(http.clone()),
         calendar: CalendarClient::new(http.clone()),
-        ics: IcsClient::new(http),
+        ics: IcsClient::new(http.clone()),
+        market: MarketClient::new(http),
         config: Arc::new(RwLock::new(initial_config.clone())),
         user_doc: Arc::new(RwLock::new(loaded.user_doc)),
         pushed_defaults: Arc::new(RwLock::new(loaded.pushed_defaults)),
@@ -337,11 +343,23 @@ pub fn run() {
                 });
             }
 
-            // Reopen other widgets the user previously left open (calendar, clock)
+            // Reopen other widgets the user previously left open (calendar, clock, market)
             for widget_id in &initial_config.open_widgets {
                 if widget_id != "weather" {
                     let _ = ensure_widget_window(app.handle(), widget_id);
                 }
+            }
+
+            // Reopen detached single-ticker windows explicitly pinned by the user
+            for pinned in &initial_config.market.pinned_tickers {
+                let _ = ensure_ticker_window(
+                    app.handle(),
+                    &pinned.symbol,
+                    &pinned.name,
+                    pinned.region,
+                    pinned.is_index,
+                    pinned.compact,
+                );
             }
 
             // Persistent System Tray menu with live checkmarks, Global Settings Center, and Updater
@@ -378,6 +396,14 @@ pub fn run() {
                 initial_visible.iter().any(|w| w == "clock"),
                 None::<&str>,
             )?;
+            let toggle_market_i = CheckMenuItem::with_id(
+                app,
+                "toggle_market",
+                "台美股看盤",
+                true,
+                initial_visible.iter().any(|w| w == "market"),
+                None::<&str>,
+            )?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let clock_touch_i = CheckMenuItem::with_id(
                 app,
@@ -387,8 +413,13 @@ pub fn run() {
                 initial_config.clock.click_through,
                 None::<&str>,
             )?;
-            let refresh_i =
-                MenuItem::with_id(app, "refresh", "立即更新氣象與日曆", true, None::<&str>)?;
+            let refresh_i = MenuItem::with_id(
+                app,
+                "refresh",
+                "立即更新氣象、日曆與股市",
+                true,
+                None::<&str>,
+            )?;
             let check_update_i = MenuItem::with_id(
                 app,
                 "check_update",
@@ -406,6 +437,7 @@ pub fn run() {
                     &toggle_weather_i,
                     &toggle_calendar_i,
                     &toggle_clock_i,
+                    &toggle_market_i,
                     &sep1,
                     &clock_touch_i,
                     &refresh_i,
@@ -419,6 +451,7 @@ pub fn run() {
                 weather: toggle_weather_i,
                 calendar: toggle_calendar_i,
                 clock: toggle_clock_i,
+                market: toggle_market_i,
                 clock_click_through: clock_touch_i,
             });
 
@@ -438,6 +471,9 @@ pub fn run() {
                     }
                     "toggle_clock" => {
                         let _ = toggle_widget_window(app, "clock");
+                    }
+                    "toggle_market" => {
+                        let _ = toggle_widget_window(app, "market");
                     }
                     "toggle_clock_click_through" => {
                         toggle_clock_click_through_from_tray(app);
@@ -480,6 +516,13 @@ pub fn run() {
             get_taiwan_calendar_year,
             get_cached_calendar_events,
             sync_calendar_subscriptions,
+            // Market controller
+            get_market_overview,
+            get_ticker_chart,
+            search_tickers,
+            save_market_config,
+            open_ticker_window,
+            set_ticker_window_pinned,
             // Settings controller
             get_suite_config,
             save_global_settings,

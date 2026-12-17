@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use crate::models::settings::{CURRENT_SCHEMA_VERSION, USER_SETTINGS_FORMAT_ID};
 use crate::models::{
     CalendarWidgetConfig, ClockWidgetConfig, ConfigBackupInfo, GlobalSettings, ImportSettingsMode,
-    PushedDefaultsDoc, SuiteConfig, UserSettingsDocument, WeatherWidgetConfig,
+    MarketWidgetConfig, PushedDefaultsDoc, SuiteConfig, UserSettingsDocument, WeatherWidgetConfig,
 };
 use crate::services::updater_service::current_app_version;
 
@@ -366,6 +366,12 @@ pub fn resolve_effective_config_resilient(
         merged.get("clock"),
         &mut warnings,
     );
+    let market: MarketWidgetConfig = deserialize_section_resilient(
+        "market",
+        defaults_layer.get("market").unwrap_or(&Value::Null),
+        merged.get("market"),
+        &mut warnings,
+    );
 
     let open_widgets: Vec<String> = merged
         .get("openWidgets")
@@ -386,6 +392,7 @@ pub fn resolve_effective_config_resilient(
         weather,
         calendar,
         clock,
+        market,
         open_widgets,
         widget_overrides,
     };
@@ -948,7 +955,7 @@ pub fn merge_imported_overrides(
                     }
                 }
             }
-            for widget_sec in ["weather", "calendar", "clock"] {
+            for widget_sec in ["weather", "calendar", "clock", "market"] {
                 if let Some(ov) = incoming
                     .get(widget_sec)
                     .and_then(|w| w.get("overrides"))
@@ -977,6 +984,7 @@ pub fn reset_overrides_section(overrides: &mut Value, section: &str) -> Result<(
             remove_dot_path(overrides, "weather.overrides");
             remove_dot_path(overrides, "calendar.overrides");
             remove_dot_path(overrides, "clock.overrides");
+            remove_dot_path(overrides, "market.overrides");
             remove_dot_path(overrides, "widgetOverrides");
             Ok(())
         }
@@ -990,6 +998,10 @@ pub fn reset_overrides_section(overrides: &mut Value, section: &str) -> Result<(
         }
         "clock" => {
             remove_dot_path(overrides, "clock");
+            Ok(())
+        }
+        "market" => {
+            remove_dot_path(overrides, "market");
             Ok(())
         }
         "all" => {
