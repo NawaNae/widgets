@@ -478,6 +478,7 @@
 
 <style>
   .appearance-wrap {
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -551,6 +552,7 @@
   }
 
   .settings-group {
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;

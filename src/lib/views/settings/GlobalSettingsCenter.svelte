@@ -1105,7 +1105,12 @@
     gap: 9px;
   }
 
+  .center-scroll > :global(*) {
+    flex-shrink: 0;
+  }
+
   .group-label {
+    flex-shrink: 0;
     font-size: var(--fs-micro);
     font-weight: 650;
     color: var(--text-muted);
@@ -1114,6 +1119,7 @@
   }
 
   .settings-group {
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
