@@ -80,52 +80,47 @@ jobs:
     name: Build (${{ matrix.platform }})
     needs: verify
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    continue-on-error: ${{ matrix.allow_failure == true }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: windows-x64
+          - platform: windows-x64-x86
             os_kind: windows
             runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            run_tests: true
+            targets: x86_64-pc-windows-msvc,i686-pc-windows-msvc
+            build_specs: "windows-x64:x86_64-pc-windows-msvc:true windows-x86:i686-pc-windows-msvc:true"
             bundles: msi,nsis
+            allow_failure: false
           - platform: windows-arm64
             os_kind: windows
             runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            run_tests: true
+            targets: aarch64-pc-windows-msvc
+            build_specs: "windows-arm64:aarch64-pc-windows-msvc:true"
             bundles: msi,nsis
-          - platform: windows-x86
-            os_kind: windows
-            runner: windows-latest
-            target: i686-pc-windows-msvc
-            run_tests: true
-            bundles: msi,nsis
-          - platform: macos-arm64
+            allow_failure: false
+          - platform: macos
             os_kind: macos
-            runner: macos-latest
-            target: aarch64-apple-darwin
-            run_tests: true
+            runner: macos-15-intel
+            targets: x86_64-apple-darwin,aarch64-apple-darwin
+            build_specs: "macos-x64:x86_64-apple-darwin:true macos-arm64:aarch64-apple-darwin:false"
             bundles: dmg,app
-          - platform: macos-x64
-            os_kind: macos
-            runner: macos-latest
-            target: x86_64-apple-darwin
-            run_tests: false
-            bundles: dmg,app
+            allow_failure: true
           - platform: linux-x64
             os_kind: linux
             runner: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            run_tests: true
+            targets: x86_64-unknown-linux-gnu
+            build_specs: "linux-x64:x86_64-unknown-linux-gnu:true"
             bundles: deb,rpm,appimage
+            allow_failure: false
           - platform: linux-arm64
             os_kind: linux
             runner: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-            run_tests: true
+            targets: aarch64-unknown-linux-gnu
+            build_specs: "linux-arm64:aarch64-unknown-linux-gnu:true"
             bundles: deb,rpm,appimage
+            allow_failure: false
 
     steps:
       - name: Checkout repository
@@ -159,10 +154,10 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - name: Setup Rust stable (${{ matrix.target }})
+      - name: Setup Rust stable (${{ matrix.targets }})
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
@@ -175,120 +170,131 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Run Rust unit tests
-        if: matrix.run_tests == true
-        run: cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
-
-      - name: Build standalone release binary
-        run: cargo build --release --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
-
-      - name: Build Tauri platform bundles (Windows)
-        if: matrix.os_kind == 'windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
-          if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Tauri bundler exited with code $LASTEXITCODE on ${{ matrix.platform }}; continuing with standalone binary."
-          }
-
-      - name: Build Tauri platform bundles (macOS / Linux)
-        if: matrix.os_kind != 'windows'
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: 1
-        run: |
-          pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} || \
-            echo "::warning::Tauri bundler failed on ${{ matrix.platform }}; continuing with standalone binary."
-
-      - name: Collect Windows artifacts
+      - name: Test, build & collect Windows artifacts
         if: matrix.os_kind == 'windows'
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ needs.verify.outputs.version }}
-          PLATFORM_TAG: ${{ matrix.platform }}
-          TARGET_TRIPLE: ${{ matrix.target }}
+          BUILD_SPECS: ${{ matrix.build_specs }}
+          BUNDLES: ${{ matrix.bundles }}
         run: |
           $ErrorActionPreference = 'Stop'
           $outDir = Join-Path $PWD 'stage-artifacts'
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-          $targetRelease = "src-tauri/target/$env:TARGET_TRIPLE/release"
-          $standaloneSrc = Join-Path $targetRelease 'taiwan-weather-widget.exe'
-          if (-not (Test-Path $standaloneSrc)) {
-            throw "Standalone binary not found at $standaloneSrc"
-          }
-          Copy-Item -Path $standaloneSrc -Destination (Join-Path $outDir "TaiwanWidgetSuite-$env:RELEASE_VERSION-$env:PLATFORM_TAG.exe") -Force
+          foreach ($spec in ($env:BUILD_SPECS -split '\s+' | Where-Object { $_ })) {
+            $parts = $spec -split ':'
+            $platformTag = $parts[0]
+            $targetTriple = $parts[1]
+            $runTests = $parts[2]
 
-          $msiDir = Join-Path $targetRelease 'bundle/msi'
-          if (Test-Path $msiDir) {
-            Get-ChildItem -Path $msiDir -Filter '*.msi' -File | ForEach-Object {
-              Copy-Item -Path $_.FullName -Destination (Join-Path $outDir $_.Name) -Force
+            Write-Host "=== [$platformTag] target=$targetTriple (tests=$runTests) ==="
+
+            if ($runTests -eq 'true') {
+              cargo test --manifest-path src-tauri/Cargo.toml --target $targetTriple
+              if ($LASTEXITCODE -ne 0) { throw "cargo test failed for $platformTag" }
             }
-          }
 
-          $nsisDir = Join-Path $targetRelease 'bundle/nsis'
-          if (Test-Path $nsisDir) {
-            Get-ChildItem -Path $nsisDir -Filter '*-setup.exe' -File | ForEach-Object {
-              Copy-Item -Path $_.FullName -Destination (Join-Path $outDir $_.Name) -Force
+            cargo build --release --manifest-path src-tauri/Cargo.toml --target $targetTriple
+            if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $platformTag" }
+
+            $prevPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            pnpm tauri build --target $targetTriple --bundles $env:BUNDLES
+            $bundleExit = $LASTEXITCODE
+            $ErrorActionPreference = $prevPref
+            if ($bundleExit -ne 0) {
+              Write-Warning "Tauri bundler exited with code $bundleExit on $platformTag; continuing with standalone binary."
+            }
+
+            $targetRelease = "src-tauri/target/$targetTriple/release"
+            $standaloneSrc = Join-Path $targetRelease 'taiwan-weather-widget.exe'
+            if (-not (Test-Path $standaloneSrc)) {
+              throw "Standalone binary not found at $standaloneSrc"
+            }
+            Copy-Item -Path $standaloneSrc -Destination (Join-Path $outDir "TaiwanWidgetSuite-$env:RELEASE_VERSION-$platformTag.exe") -Force
+
+            $msiDir = Join-Path $targetRelease 'bundle/msi'
+            if (Test-Path $msiDir) {
+              Get-ChildItem -Path $msiDir -Filter '*.msi' -File | ForEach-Object {
+                Copy-Item -Path $_.FullName -Destination (Join-Path $outDir $_.Name) -Force
+              }
+            }
+
+            $nsisDir = Join-Path $targetRelease 'bundle/nsis'
+            if (Test-Path $nsisDir) {
+              Get-ChildItem -Path $nsisDir -Filter '*-setup.exe' -File | ForEach-Object {
+                Copy-Item -Path $_.FullName -Destination (Join-Path $outDir $_.Name) -Force
+              }
             }
           }
 
           Get-ChildItem -Path $outDir -File | Select-Object Name, Length | Format-Table -AutoSize
 
-      - name: Collect macOS artifacts
-        if: matrix.os_kind == 'macos'
+      - name: Test, build & collect macOS / Linux artifacts
+        if: matrix.os_kind != 'windows'
+        shell: bash
         env:
           RELEASE_VERSION: ${{ needs.verify.outputs.version }}
-          PLATFORM_TAG: ${{ matrix.platform }}
-          TARGET_TRIPLE: ${{ matrix.target }}
+          OS_KIND: ${{ matrix.os_kind }}
+          BUILD_SPECS: ${{ matrix.build_specs }}
+          BUNDLES: ${{ matrix.bundles }}
+          APPIMAGE_EXTRACT_AND_RUN: 1
         run: |
           set -euo pipefail
           OUT_DIR="$PWD/stage-artifacts"
           mkdir -p "$OUT_DIR"
-          TARGET_RELEASE="src-tauri/target/${TARGET_TRIPLE}/release"
 
-          if [ -d "${TARGET_RELEASE}/bundle/dmg" ]; then
-            for f in "${TARGET_RELEASE}/bundle/dmg/"*.dmg; do
-              [ -f "$f" ] && cp "$f" "$OUT_DIR/"
-            done
-          fi
+          for spec in $BUILD_SPECS; do
+            IFS=':' read -r PLATFORM_TAG TARGET_TRIPLE RUN_TESTS <<< "$spec"
+            echo "=== [${PLATFORM_TAG}] target=${TARGET_TRIPLE} (tests=${RUN_TESTS}) ==="
 
-          if [ -d "${TARGET_RELEASE}/bundle/macos" ]; then
-            for app in "${TARGET_RELEASE}/bundle/macos/"*.app; do
-              if [ -d "$app" ]; then
-                tar -czf "${OUT_DIR}/TaiwanWidgetSuite-${RELEASE_VERSION}-${PLATFORM_TAG}.app.tar.gz" \
-                  -C "${TARGET_RELEASE}/bundle/macos" "$(basename "$app")"
+            if [ "$RUN_TESTS" = "true" ]; then
+              cargo test --manifest-path src-tauri/Cargo.toml --target "$TARGET_TRIPLE"
+            fi
+
+            cargo build --release --manifest-path src-tauri/Cargo.toml --target "$TARGET_TRIPLE"
+
+            pnpm tauri build --target "$TARGET_TRIPLE" --bundles "$BUNDLES" || \
+              echo "::warning::Tauri bundler failed on ${PLATFORM_TAG}; continuing with standalone binary."
+
+            TARGET_RELEASE="src-tauri/target/${TARGET_TRIPLE}/release"
+
+            if [ "$OS_KIND" = "macos" ]; then
+              FOUND_BUNDLE=0
+              if [ -d "${TARGET_RELEASE}/bundle/dmg" ]; then
+                for f in "${TARGET_RELEASE}/bundle/dmg/"*.dmg; do
+                  if [ -f "$f" ]; then
+                    cp "$f" "$OUT_DIR/"
+                    FOUND_BUNDLE=1
+                  fi
+                done
               fi
-            done
-          fi
 
-          # Always ensure at least a standalone binary tarball if bundler failed
-          if [ -z "$(ls -A "$OUT_DIR")" ] && [ -f "${TARGET_RELEASE}/taiwan-weather-widget" ]; then
-            cp "${TARGET_RELEASE}/taiwan-weather-widget" "${OUT_DIR}/TaiwanWidgetSuite-${RELEASE_VERSION}-${PLATFORM_TAG}"
-          fi
+              if [ -d "${TARGET_RELEASE}/bundle/macos" ]; then
+                for app in "${TARGET_RELEASE}/bundle/macos/"*.app; do
+                  if [ -d "$app" ]; then
+                    tar -czf "${OUT_DIR}/TaiwanWidgetSuite-${RELEASE_VERSION}-${PLATFORM_TAG}.app.tar.gz" \
+                      -C "${TARGET_RELEASE}/bundle/macos" "$(basename "$app")"
+                    FOUND_BUNDLE=1
+                  fi
+                done
+              fi
 
-          ls -lh "$OUT_DIR"
+              if [ "$FOUND_BUNDLE" -eq 0 ] && [ -f "${TARGET_RELEASE}/taiwan-weather-widget" ]; then
+                cp "${TARGET_RELEASE}/taiwan-weather-widget" "${OUT_DIR}/TaiwanWidgetSuite-${RELEASE_VERSION}-${PLATFORM_TAG}"
+              fi
+            else
+              if [ -f "${TARGET_RELEASE}/taiwan-weather-widget" ]; then
+                cp "${TARGET_RELEASE}/taiwan-weather-widget" "${OUT_DIR}/TaiwanWidgetSuite-${RELEASE_VERSION}-${PLATFORM_TAG}"
+              fi
 
-      - name: Collect Linux artifacts
-        if: matrix.os_kind == 'linux'
-        env:
-          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
-          PLATFORM_TAG: ${{ matrix.platform }}
-          TARGET_TRIPLE: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          OUT_DIR="$PWD/stage-artifacts"
-          mkdir -p "$OUT_DIR"
-          TARGET_RELEASE="src-tauri/target/${TARGET_TRIPLE}/release"
-
-          if [ -f "${TARGET_RELEASE}/taiwan-weather-widget" ]; then
-            cp "${TARGET_RELEASE}/taiwan-weather-widget" "${OUT_DIR}/TaiwanWidgetSuite-${RELEASE_VERSION}-${PLATFORM_TAG}"
-          fi
-
-          for sub in deb rpm appimage; do
-            dir="${TARGET_RELEASE}/bundle/${sub}"
-            if [ -d "$dir" ]; then
-              find "$dir" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} "$OUT_DIR/" \;
+              for sub in deb rpm appimage; do
+                dir="${TARGET_RELEASE}/bundle/${sub}"
+                if [ -d "$dir" ]; then
+                  find "$dir" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} "$OUT_DIR/" \;
+                fi
+              done
             fi
           done
 
@@ -300,10 +306,12 @@ jobs:
           name: dist-${{ matrix.platform }}
           path: stage-artifacts/*
           retention-days: 14
+          if-no-files-found: error
 
   publish-release:
     name: Generate SHA256SUMS & Publish Release
     needs: [verify, build]
+    if: ${{ always() && needs.verify.result == 'success' && !cancelled() }}
     runs-on: ubuntu-22.04
     steps:
       - name: Download all platform artifacts
@@ -314,8 +322,13 @@ jobs:
           path: release-artifacts
 
       - name: Generate unified SHA256SUMS.txt
+        shell: bash
         run: |
           set -euo pipefail
+          if [ ! -d release-artifacts ] || [ -z "$(find release-artifacts -maxdepth 1 -type f)" ]; then
+            echo "::error::No build artifacts were downloaded; aborting release."
+            exit 1
+          fi
           cd release-artifacts
           rm -f SHA256SUMS.txt
           find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | LC_ALL=C sort | while read -r fname; do

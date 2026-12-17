@@ -367,7 +367,7 @@
       </g>
     {/if}
 
-    <!-- Subtle Dial Branding / Date Window -->
+    <!-- Date Window -->
     {#if showDate}
       {#if !isGlass}
         <!-- Classic recessed 3 o'clock horological date aperture -->
@@ -395,17 +395,6 @@
             {dayNum}
           </text>
         </g>
-        <text
-          x="110"
-          y={showAmPm ? 154 : 74}
-          fill={dialSecondary}
-          font-size="8.2"
-          font-weight="600"
-          letter-spacing="1.6"
-          text-anchor="middle"
-        >
-          TAIWAN
-        </text>
       {:else}
         <!-- Frosted sapphire floating date pill at 6 o'clock -->
         <g transform="translate(79, 142)">
