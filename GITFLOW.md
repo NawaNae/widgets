@@ -108,10 +108,10 @@ git push origin v0.2.0
 當 `v*.*.*` Tag 推送至 https://github.com/NawaNae/widgets 後，[`.github/workflows/release.yml`](./.github/workflows/release.yml) 會自動執行三階段多平台發佈管線：
 
 1. **`verify`（版號與前端驗證）**：確認 Tag 版號與 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 完全一致，並通過 `pnpm check` 與 `pnpm build`。
-2. **`build`（7 組多平台平行建置矩陣）**：
-   - **Windows**：`x64`（`windows-latest`）、`arm64`（`windows-11-arm`）、`x86`（`i686-pc-windows-msvc`）→ 產出各架構單檔可攜 `.exe` 與 `.msi` / `-setup.exe`。
-   - **macOS**：`arm64`（Apple Silicon `aarch64-apple-darwin`）、`x64`（Intel `x86_64-apple-darwin`）→ 產出 `.dmg` 與 `.app.tar.gz`。（註：Apple 自 macOS 10.15 起已移除 32-bit x86 支援。）
-   - **Linux**：`x64`（`ubuntu-22.04`）、`arm64`（`ubuntu-22.04-arm`）→ 產出 `.AppImage`、`.deb`、`.rpm` 與獨立執行檔。
+2. **`build`（5 組多平台平行建置矩陣，涵蓋 7 種目標架構）**：
+   - **Windows**：`windows-x64-x86`（單台 `windows-latest` 合併建置 `x64` 與 `x86`）、`windows-arm64`（`windows-11-arm`）→ 產出各架構單檔可攜 `.exe` 與 `.msi` / `-setup.exe`。
+   - **macOS**：`macos`（單台 `macos-15-intel` 合併建置 `x64` 與交叉編譯 `arm64`，避開 ARM64 機池塞車且非阻斷發佈）→ 產出 `.dmg` 與 `.app.tar.gz`。（註：Apple 自 macOS 10.15 起已移除 32-bit x86 支援。）
+   - **Linux**：`linux-x64`（`ubuntu-22.04`）、`linux-arm64`（`ubuntu-22.04-arm`）→ 產出 `.AppImage`、`.deb`、`.rpm` 與獨立執行檔。
 3. **`publish-release`（統一雜湊校驗與發佈）**：彙整所有平台產物，產生單一標準小寫格式之 `SHA256SUMS.txt`（`<sha256>  <filename>`），自動建立 GitHub Release、附上所有產物與 Release Notes，並在版號含 `-` 時自動標記為 Pre-release。
 
 > **重要提醒**：首次新增或修改 Workflow 後，請依 Step 3 分開執行 `git push origin main develop` 再執行 `git push origin vX.Y.Z`，確保 Tag 推送事件確實觸發 Actions。
