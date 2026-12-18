@@ -246,6 +246,7 @@ export interface SuiteConfig {
 export interface WindowEffectState {
   nativeCornerRadiusPx: number | null;
   supportsNativeRound: boolean;
+  supportsNativeBlur?: boolean;
 }
 
 export interface InteractiveRect {

@@ -3467,6 +3467,7 @@ dependencies = [
  "directories",
  "hex",
  "quick-xml 0.37.5",
+ "raw-window-handle",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -3479,6 +3480,7 @@ dependencies = [
  "window-vibrancy 0.6.0",
  "windows-sys 0.59.0",
  "windows-version",
+ "x11-dl",
 ]
 
 [[package]]

@@ -513,7 +513,7 @@ export async function saveMarketConfig(market: MarketWidgetConfig): Promise<Wind
     const cfg = loadPreviewConfig();
     cfg.market = market;
     savePreviewConfig(cfg);
-    return { nativeCornerRadiusPx: null, supportsNativeRound: true };
+    return { nativeCornerRadiusPx: null, supportsNativeRound: true, supportsNativeBlur: true };
   }
   return invoke<WindowEffectState>('save_market_config', { market });
 }
@@ -558,6 +558,7 @@ export async function saveGlobalSettings(global: GlobalSettings): Promise<Window
     return {
       nativeCornerRadiusPx: global.cornerStyle === 'square' ? 0 : null,
       supportsNativeRound: true,
+      supportsNativeBlur: true,
     };
   }
   return invoke<WindowEffectState>('save_global_settings', { global });
@@ -568,7 +569,7 @@ export async function saveWeatherConfig(weather: WeatherWidgetConfig): Promise<W
     const cfg = loadPreviewConfig();
     cfg.weather = weather;
     savePreviewConfig(cfg);
-    return { nativeCornerRadiusPx: null, supportsNativeRound: true };
+    return { nativeCornerRadiusPx: null, supportsNativeRound: true, supportsNativeBlur: true };
   }
   return invoke<WindowEffectState>('save_weather_config', { weather });
 }
@@ -580,7 +581,7 @@ export async function saveCalendarConfig(
     const cfg = loadPreviewConfig();
     cfg.calendar = calendar;
     savePreviewConfig(cfg);
-    return { nativeCornerRadiusPx: null, supportsNativeRound: true };
+    return { nativeCornerRadiusPx: null, supportsNativeRound: true, supportsNativeBlur: true };
   }
   return invoke<WindowEffectState>('save_calendar_config', { calendar });
 }
@@ -590,7 +591,7 @@ export async function saveClockConfig(clock: ClockWidgetConfig): Promise<WindowE
     const cfg = loadPreviewConfig();
     cfg.clock = clock;
     savePreviewConfig(cfg);
-    return { nativeCornerRadiusPx: null, supportsNativeRound: true };
+    return { nativeCornerRadiusPx: null, supportsNativeRound: true, supportsNativeBlur: true };
   }
   return invoke<WindowEffectState>('save_clock_config', { clock });
 }
@@ -610,7 +611,7 @@ export async function applyWindowAppearance(
   circularMask?: boolean,
 ): Promise<WindowEffectState> {
   if (!isTauriRuntime()) {
-    return { nativeCornerRadiusPx: null, supportsNativeRound: true };
+    return { nativeCornerRadiusPx: null, supportsNativeRound: true, supportsNativeBlur: true };
   }
   return invoke<WindowEffectState>('apply_window_appearance', {
     widgetId,

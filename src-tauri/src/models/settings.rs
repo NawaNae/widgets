@@ -565,13 +565,28 @@ impl Default for SuiteConfig {
 
 /// Effective native OS backdrop/corner metrics returned to the View so CSS borders match OS clips pixel-for-pixel.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct WindowEffectState {
     /// Exact CSS border-radius in pixels when OS backdrop clipping dictates the window shape
     /// (e.g., `Some(8)` on Win11 DWM rounded acrylic, `Some(0)` for square/Win10 acrylic),
     /// or `None` when WebView CSS controls arbitrary rounding (pure-glass, transparent-glow, or solid themes).
     pub native_corner_radius_px: Option<u32>,
     pub supports_native_round: bool,
+    /// True when the OS / desktop compositor provides real behind-window blur (Win10/11 SWCA,
+    /// macOS NSVisualEffectView, KDE KWin, Deepin, Picom w/ blur, Hyprland, Wayfire, SwayFX).
+    /// When false (e.g., XFCE xfwm4, GNOME Mutter, WSLg Weston), the View applies a clearer
+    /// high-legibility fallback surface for Acrylic mode.
+    pub supports_native_blur: bool,
+}
+
+impl Default for WindowEffectState {
+    fn default() -> Self {
+        Self {
+            native_corner_radius_px: None,
+            supports_native_round: false,
+            supports_native_blur: false,
+        }
+    }
 }
 
 /// On-disk sparse user settings file (`user-settings.json`, Schema v5).
