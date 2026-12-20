@@ -1,16 +1,17 @@
 //! Native OS window compositing effects (persistent acrylic blur, custom glass tint,
 //! DWM rounded/square corners, borderless cleanup, transparent-glow shadow toggle,
-//! click-through, and Win32 cursor hit-testing for selective hover-fade click-through).
+//! click-through, Linux compositor blur detection + KDE/Deepin/Picom X11 blur region,
+//! and Win32 cursor hit-testing for selective hover-fade click-through).
 //!
-//! Architecture rule: ALL `unsafe` Win32 FFI calls in this repository are strictly isolated
-//! inside this module with documented safety invariants.
+//! Architecture rule: ALL `unsafe` OS FFI calls (Win32 / X11) in this repository are strictly
+//! isolated inside this module with documented safety invariants.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use tauri::WebviewWindow;
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 use crate::models::BackdropMode;
 use crate::models::{ResolvedAppearance, WindowEffectState};
 
@@ -25,6 +26,7 @@ struct CachedWindowState {
     dwm_corner_pref: Option<u32>,
     dwm_border_cleared: bool,
     swca_policy: Option<(u32, (u8, u8, u8, u8))>,
+    linux_blur_enabled: Option<bool>,
 }
 
 fn effect_cache() -> &'static Mutex<HashMap<String, CachedWindowState>> {
@@ -81,14 +83,18 @@ fn window_identity_key(window: &WebviewWindow) -> usize {
     {
         window.hwnd().map(|h| h.0 as usize).unwrap_or(0)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux_wm::window_identity_key(window)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = window;
         1
     }
 }
 
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 fn is_glass_theme(theme: &str) -> bool {
     matches!(theme, "win11-acrylic" | "macos-vibrancy" | "win7-aero")
 }
@@ -148,15 +154,14 @@ pub fn apply_window_effects(
     }
 
     // On Windows 11, tao's undecorated shadow mode (`MARKER_UNDECORATED_SHADOW`) adds a 1-2px
-    // `top_inset` inside WM_NCCALCSIZE. Combined with transparent WebView2 + DWMWA_COLOR_NONE,
-    // that exposed non-client strip renders as a 1px horizontal black line along the top edge.
-    // Disabling undecorated shadow on Windows keeps client_rect flush with the window rect while
-    // preserving Win11 DWMWCP_ROUND corners and edge resizing.
-    #[cfg(target_os = "windows")]
-    let enable_shadow = false;
-    #[cfg(not(target_os = "windows"))]
+    // `top_inset` inside WM_NCCALCSIZE, causing a top black line. On Linux (especially XFCE xfwm4),
+    // native GTK shadows on undecorated transparent windows paint an unwanted rectangular box
+    // around rounded/circular widgets. Only macOS NSWindow shadows conform cleanly to alpha masks.
+    #[cfg(target_os = "macos")]
     let enable_shadow =
         appearance.backdrop_mode != BackdropMode::TransparentGlow && !circular_mask;
+    #[cfg(not(target_os = "macos"))]
+    let enable_shadow = false;
     if prev.shadow != Some(enable_shadow) {
         let _ = window.set_shadow(enable_shadow);
         update_cached_state(label, hwnd_key, |s| {
@@ -174,7 +179,12 @@ pub fn apply_window_effects(
         macos::apply_macos_effects(window, appearance, circular_mask)
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        linux_wm::apply_linux_effects(window, appearance, false, circular_mask)
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         use crate::models::CornerStyle;
         let _ = (window, appearance, circular_mask);
@@ -184,6 +194,7 @@ pub fn apply_window_effects(
                 CornerStyle::Rounded => None,
             },
             supports_native_round: false,
+            supports_native_blur: false,
         }
     }
 }
@@ -208,7 +219,11 @@ pub fn set_hover_acrylic_suppressed(
             let _ = macos::apply_macos_effects(window, appearance, circular_mask);
         }
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = linux_wm::apply_linux_effects(window, appearance, suppressed, circular_mask);
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         let _ = (window, appearance, suppressed, circular_mask);
     }
@@ -384,6 +399,7 @@ mod win32 {
             return WindowEffectState {
                 native_corner_radius_px: None,
                 supports_native_round: is_win11,
+                supports_native_blur: has_swca,
             };
         };
         let hwnd: HWND = raw_hwnd.0 as HWND;
@@ -507,6 +523,7 @@ mod win32 {
         WindowEffectState {
             native_corner_radius_px,
             supports_native_round: is_win11,
+            supports_native_blur: has_swca,
         }
     }
 
@@ -587,12 +604,450 @@ mod macos {
                 }
             },
             supports_native_round: true,
+            supports_native_blur: true,
+        }
+    }
+}
+
+/// Pure Linux compositor / desktop-environment blur capability classifier.
+/// Compiled on Linux and in unit tests across all platforms.
+#[cfg(any(target_os = "linux", test))]
+mod linux_detect {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum X11CompositorBlurKind {
+        /// KDE KWin / Deepin DDE: honors `_KDE_NET_WM_BLUR_BEHIND_REGION` natively.
+        KdeBlurProperty,
+        /// Picom / Compton: supports blur when configured with a blur method.
+        Picom,
+        /// Compositors without app-requested blur-behind (XFCE xfwm4, GNOME Mutter,
+        /// MATE Marco, Cinnamon Muffin, WSLg/XWayland, Openbox, or no compositor).
+        Unsupported,
+    }
+
+    pub fn classify_x11_compositor(cm_name: Option<&str>, desktop_env: &str) -> X11CompositorBlurKind {
+        let cm = cm_name.unwrap_or("").to_ascii_lowercase();
+        if cm.contains("kwin") || cm.contains("deepin") || cm.contains("dde") {
+            return X11CompositorBlurKind::KdeBlurProperty;
+        }
+        if cm.contains("picom") || cm.contains("compton") {
+            return X11CompositorBlurKind::Picom;
+        }
+        if !cm.is_empty() {
+            return X11CompositorBlurKind::Unsupported;
+        }
+        let de = desktop_env.to_ascii_lowercase();
+        if de.contains("kde") || de.contains("plasma") || de.contains("deepin") || de.contains("dde") {
+            return X11CompositorBlurKind::KdeBlurProperty;
+        }
+        X11CompositorBlurKind::Unsupported
+    }
+
+    /// Inspect picom CLI arguments or config text to check whether background blur is enabled.
+    pub fn picom_cmdline_has_blur(cmdline: &str) -> bool {
+        let lower = cmdline.to_ascii_lowercase();
+        if lower.contains("--blur-method=none") || lower.contains("--blur-method none") {
+            return false;
+        }
+        lower.contains("--blur-method")
+            || lower.contains("--blur-background")
+            || lower.contains("--blur-kern")
+    }
+
+    pub fn picom_config_has_blur(config_text: &str) -> bool {
+        for raw_line in config_text.lines() {
+            let line = raw_line.split('#').next().unwrap_or("").trim().to_ascii_lowercase();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("blur-method") {
+                let val = rest.trim_start_matches([' ', '\t', '=', '"', '\'']);
+                if !val.is_empty() && !val.starts_with("none") {
+                    return true;
+                }
+            }
+            if let Some(rest) = line.strip_prefix("method") {
+                let val = rest.trim_start_matches([' ', '\t', '=', '"', '\'']);
+                if val.starts_with("dual_kawase")
+                    || val.starts_with("gaussian")
+                    || val.starts_with("box")
+                    || val.starts_with("kernel")
+                {
+                    return true;
+                }
+            }
+            if line.starts_with("blur-background")
+                && !line.starts_with("blur-background-exclude")
+                && line.contains("true")
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Detect Wayland compositors that natively blur transparent surfaces by default
+    /// (Hyprland, Wayfire, SwayFX). GNOME Mutter, Weston/WSLg, Labwc, and vanilla Sway
+    /// do not blur third-party app windows automatically -> returns false for clear fallback.
+    pub fn wayland_compositor_supports_blur(
+        hyprland_sig: Option<&str>,
+        wayfire_cfg: Option<&str>,
+        desktop_env: &str,
+    ) -> bool {
+        if hyprland_sig.is_some_and(|s| !s.is_empty()) {
+            return true;
+        }
+        if wayfire_cfg.is_some_and(|s| !s.is_empty()) {
+            return true;
+        }
+        let de = desktop_env.to_ascii_lowercase();
+        de.contains("hyprland") || de.contains("wayfire") || de.contains("swayfx")
+    }
+
+    pub fn parse_env_blur_override(val: Option<&str>) -> Option<bool> {
+        let s = val?.trim().to_ascii_lowercase();
+        match s.as_str() {
+            "1" | "true" | "yes" | "on" => Some(true),
+            "0" | "false" | "no" | "off" => Some(false),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux_wm {
+    use std::ffi::{c_char, c_int, c_long, c_uchar, c_ulong, CStr};
+    use std::ptr;
+    use std::sync::OnceLock;
+
+    use raw_window_handle::{
+        HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
+    };
+    use tauri::WebviewWindow;
+    use x11_dl::xlib::{self, Display, PropModeReplace, Window, Xlib, XA_CARDINAL};
+
+    use super::linux_detect::{
+        classify_x11_compositor, parse_env_blur_override, picom_cmdline_has_blur,
+        picom_config_has_blur, wayland_compositor_supports_blur, X11CompositorBlurKind,
+    };
+    use super::{is_glass_theme, read_cached_state, update_cached_state};
+    use crate::models::{BackdropMode, CornerStyle, ResolvedAppearance, WindowEffectState};
+
+    fn xlib() -> Option<&'static Xlib> {
+        static XLIB: OnceLock<Option<Xlib>> = OnceLock::new();
+        XLIB.get_or_init(|| Xlib::open().ok()).as_ref()
+    }
+
+    pub fn window_identity_key(window: &WebviewWindow) -> usize {
+        if let Ok(handle) = window.window_handle() {
+            match handle.as_raw() {
+                RawWindowHandle::Xlib(h) => return h.window as usize,
+                RawWindowHandle::Xcb(h) => return h.window.get() as usize,
+                RawWindowHandle::Wayland(h) => return h.surface.as_ptr() as usize,
+                _ => {}
+            }
+        }
+        1
+    }
+
+    fn current_desktop_env() -> String {
+        let mut combined = String::new();
+        for key in ["XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "XDG_SESSION_DESKTOP"] {
+            if let Ok(v) = std::env::var(key) {
+                if !combined.is_empty() {
+                    combined.push(':');
+                }
+                combined.push_str(&v);
+            }
+        }
+        combined
+    }
+
+    fn picom_blur_active(cm_pid: Option<u32>) -> bool {
+        if let Some(pid) = cm_pid {
+            let path = format!("/proc/{}/cmdline", pid);
+            if let Ok(bytes) = std::fs::read(path) {
+                let cmdline = bytes
+                    .split(|&b| b == 0)
+                    .map(|s| String::from_utf8_lossy(s))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if picom_cmdline_has_blur(&cmdline) {
+                    return true;
+                }
+            }
+        }
+        let mut candidates = Vec::new();
+        if let Ok(xdg_cfg) = std::env::var("XDG_CONFIG_HOME") {
+            candidates.push(format!("{}/picom/picom.conf", xdg_cfg));
+            candidates.push(format!("{}/picom.conf", xdg_cfg));
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            candidates.push(format!("{}/.config/picom/picom.conf", home));
+            candidates.push(format!("{}/.config/picom.conf", home));
+        }
+        candidates.push("/etc/xdg/picom.conf".to_string());
+        for path in candidates {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                if picom_config_has_blur(&text) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Query the active X11 EWMH compositing manager (`_NET_WM_CM_S<screen>`) name and PID.
+    fn query_x11_compositor(x: &Xlib, display: *mut Display) -> (Option<String>, Option<u32>) {
+        // SAFETY: `display` is a valid open X11 Display pointer obtained from GTK/Tauri's
+        // `HasDisplayHandle`. All X11 property buffers returned by `XGetWindowProperty` are
+        // null-checked and freed via `XFree` before returning.
+        unsafe {
+            let screen = (x.XDefaultScreen)(display);
+            let sel_name = format!("_NET_WM_CM_S{}\0", screen);
+            let sel_atom = (x.XInternAtom)(display, sel_name.as_ptr() as *const c_char, 1);
+            if sel_atom == 0 {
+                return (None, None);
+            }
+            let owner = (x.XGetSelectionOwner)(display, sel_atom);
+            if owner == 0 {
+                return (None, None);
+            }
+
+            let name = read_x11_string_prop(x, display, owner, b"_NET_WM_NAME\0")
+                .or_else(|| read_x11_string_prop(x, display, owner, b"WM_NAME\0"));
+            let pid = read_x11_cardinal_prop(x, display, owner, b"_NET_WM_PID\0");
+            (name, pid)
+        }
+    }
+
+    /// SAFETY: Caller must guarantee `display` is a valid X11 Display and `prop_name_nul` is
+    /// NUL-terminated ASCII.
+    unsafe fn read_x11_string_prop(
+        x: &Xlib,
+        display: *mut Display,
+        win: Window,
+        prop_name_nul: &[u8],
+    ) -> Option<String> {
+        let atom = (x.XInternAtom)(display, prop_name_nul.as_ptr() as *const c_char, 1);
+        if atom == 0 {
+            return None;
+        }
+        let mut actual_type: c_ulong = 0;
+        let mut actual_format: c_int = 0;
+        let mut nitems: c_ulong = 0;
+        let mut bytes_after: c_ulong = 0;
+        let mut prop: *mut c_uchar = ptr::null_mut();
+
+        let status = (x.XGetWindowProperty)(
+            display,
+            win,
+            atom,
+            0,
+            64,
+            0,
+            xlib::AnyPropertyType as c_ulong,
+            &mut actual_type,
+            &mut actual_format,
+            &mut nitems,
+            &mut bytes_after,
+            &mut prop,
+        );
+        if status != 0 || prop.is_null() {
+            return None;
+        }
+        let result = if actual_format == 8 && nitems > 0 {
+            let slice = std::slice::from_raw_parts(prop, nitems as usize);
+            let s = String::from_utf8_lossy(slice)
+                .trim_end_matches('\0')
+                .trim()
+                .to_string();
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
+        } else {
+            let cstr = CStr::from_ptr(prop as *const c_char);
+            let s = cstr.to_string_lossy().trim().to_string();
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
+        };
+        (x.XFree)(prop as *mut _);
+        result
+    }
+
+    /// SAFETY: Caller must guarantee `display` is a valid X11 Display and `prop_name_nul` is
+    /// NUL-terminated ASCII.
+    unsafe fn read_x11_cardinal_prop(
+        x: &Xlib,
+        display: *mut Display,
+        win: Window,
+        prop_name_nul: &[u8],
+    ) -> Option<u32> {
+        let atom = (x.XInternAtom)(display, prop_name_nul.as_ptr() as *const c_char, 1);
+        if atom == 0 {
+            return None;
+        }
+        let mut actual_type: c_ulong = 0;
+        let mut actual_format: c_int = 0;
+        let mut nitems: c_ulong = 0;
+        let mut bytes_after: c_ulong = 0;
+        let mut prop: *mut c_uchar = ptr::null_mut();
+
+        let status = (x.XGetWindowProperty)(
+            display,
+            win,
+            atom,
+            0,
+            1,
+            0,
+            XA_CARDINAL,
+            &mut actual_type,
+            &mut actual_format,
+            &mut nitems,
+            &mut bytes_after,
+            &mut prop,
+        );
+        if status != 0 || prop.is_null() {
+            return None;
+        }
+        let result = if actual_format == 32 && nitems >= 1 {
+            // Xlib format=32 always stores items as native `c_ulong` on both 32-bit and 64-bit ABIs.
+            let val = *(prop as *const c_ulong);
+            u32::try_from(val).ok()
+        } else {
+            None
+        };
+        (x.XFree)(prop as *mut _);
+        result
+    }
+
+    /// Set or clear `_KDE_NET_WM_BLUR_BEHIND_REGION` on an X11 window (honored by KDE KWin,
+    /// Deepin DDE, and compatible X11 compositors). Passing a single 0 requests full-window blur.
+    fn set_x11_kde_blur_behind(x: &Xlib, display: *mut Display, win: Window, enable: bool) {
+        // SAFETY: `display` and `win` are live handles from Tauri's GTK window. For Xlib
+        // `format = 32`, `XChangeProperty` reads `nelements` values of type `c_ulong` (stack
+        // variable `zero_region` is properly aligned and lives through the synchronous call).
+        unsafe {
+            let atom = (x.XInternAtom)(
+                display,
+                b"_KDE_NET_WM_BLUR_BEHIND_REGION\0".as_ptr() as *const c_char,
+                0,
+            );
+            if atom == 0 {
+                return;
+            }
+            if enable {
+                let zero_region: c_ulong = 0;
+                (x.XChangeProperty)(
+                    display,
+                    win,
+                    atom,
+                    XA_CARDINAL,
+                    32,
+                    PropModeReplace,
+                    (&zero_region as *const c_ulong) as *const c_uchar,
+                    1 as c_long as c_int,
+                );
+            } else {
+                (x.XDeleteProperty)(display, win, atom);
+            }
+            (x.XFlush)(display);
+        }
+    }
+
+    pub fn apply_linux_effects(
+        window: &WebviewWindow,
+        appearance: &ResolvedAppearance,
+        suppress_acrylic: bool,
+        circular_mask: bool,
+    ) -> WindowEffectState {
+        let label = window.label();
+        let hwnd_key = window_identity_key(window);
+        let prev = read_cached_state(label, hwnd_key);
+        let desktop_env = current_desktop_env();
+        let env_override = parse_env_blur_override(
+            std::env::var("TAIWAN_WIDGET_NATIVE_BLUR").ok().as_deref(),
+        );
+
+        let wants_blur = is_glass_theme(&appearance.theme)
+            && appearance.backdrop_mode == BackdropMode::Acrylic
+            && !circular_mask
+            && !suppress_acrylic;
+
+        let mut supports_native_blur = false;
+
+        if let (Ok(win_h), Ok(dpy_h)) = (window.window_handle(), window.display_handle()) {
+            match (win_h.as_raw(), dpy_h.as_raw()) {
+                (RawWindowHandle::Xlib(xwin), RawDisplayHandle::Xlib(xdpy)) => {
+                    if let (Some(x), Some(dpy_ptr)) = (xlib(), xdpy.display) {
+                        let display = dpy_ptr.as_ptr() as *mut Display;
+                        let xid = xwin.window as Window;
+                        let (cm_name, cm_pid) = query_x11_compositor(x, display);
+                        let kind = classify_x11_compositor(cm_name.as_deref(), &desktop_env);
+
+                        let can_blur = match kind {
+                            X11CompositorBlurKind::KdeBlurProperty => true,
+                            X11CompositorBlurKind::Picom => picom_blur_active(cm_pid),
+                            X11CompositorBlurKind::Unsupported => false,
+                        };
+                        supports_native_blur = env_override.unwrap_or(can_blur);
+
+                        // Apply or clear `_KDE_NET_WM_BLUR_BEHIND_REGION` for KDE/Deepin/Picom
+                        // or whenever an explicit blur override is enabled.
+                        if matches!(
+                            kind,
+                            X11CompositorBlurKind::KdeBlurProperty | X11CompositorBlurKind::Picom
+                        ) || env_override == Some(true)
+                        {
+                            let desired_blur = wants_blur && supports_native_blur;
+                            if prev.linux_blur_enabled != Some(desired_blur) {
+                                set_x11_kde_blur_behind(x, display, xid, desired_blur);
+                                update_cached_state(label, hwnd_key, |s| {
+                                    s.linux_blur_enabled = Some(desired_blur);
+                                });
+                            }
+                        }
+                    }
+                }
+                (RawWindowHandle::Wayland(_), _) => {
+                    let hypr = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
+                    let wayfire = std::env::var("WAYFIRE_CONFIG_FILE").ok();
+                    let can_blur = wayland_compositor_supports_blur(
+                        hypr.as_deref(),
+                        wayfire.as_deref(),
+                        &desktop_env,
+                    );
+                    supports_native_blur = env_override.unwrap_or(can_blur);
+                }
+                _ => {
+                    supports_native_blur = env_override.unwrap_or(false);
+                }
+            }
+        } else {
+            supports_native_blur = env_override.unwrap_or(false);
+        }
+
+        WindowEffectState {
+            native_corner_radius_px: match appearance.corner_style {
+                CornerStyle::Square => Some(0),
+                CornerStyle::Rounded => None,
+            },
+            supports_native_round: false,
+            supports_native_blur,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::linux_detect::{
+        classify_x11_compositor, parse_env_blur_override, picom_cmdline_has_blur,
+        picom_config_has_blur, wayland_compositor_supports_blur, X11CompositorBlurKind,
+    };
     use super::parse_hex_rgb;
 
     #[test]
@@ -601,5 +1056,58 @@ mod tests {
         assert_eq!(parse_hex_rgb("60CDFF"), Some((96, 205, 255)));
         assert_eq!(parse_hex_rgb("#fff"), Some((255, 255, 255)));
         assert_eq!(parse_hex_rgb("invalid"), None);
+    }
+
+    #[test]
+    fn classifies_major_linux_x11_compositors() {
+        assert_eq!(
+            classify_x11_compositor(Some("KWin"), "KDE"),
+            X11CompositorBlurKind::KdeBlurProperty
+        );
+        assert_eq!(
+            classify_x11_compositor(Some("deepin-wm"), "Deepin"),
+            X11CompositorBlurKind::KdeBlurProperty
+        );
+        assert_eq!(
+            classify_x11_compositor(Some("picom"), "XFCE"),
+            X11CompositorBlurKind::Picom
+        );
+        assert_eq!(
+            classify_x11_compositor(Some("xfwm4"), "XFCE"),
+            X11CompositorBlurKind::Unsupported
+        );
+        assert_eq!(
+            classify_x11_compositor(Some("GNOME Shell"), "ubuntu:GNOME"),
+            X11CompositorBlurKind::Unsupported
+        );
+        assert_eq!(
+            classify_x11_compositor(Some("Marco"), "MATE"),
+            X11CompositorBlurKind::Unsupported
+        );
+    }
+
+    #[test]
+    fn detects_picom_blur_flags_and_config() {
+        assert!(picom_cmdline_has_blur("picom --backend glx --blur-method dual_kawase"));
+        assert!(!picom_cmdline_has_blur("picom --backend glx --blur-method none"));
+        assert!(!picom_cmdline_has_blur("picom --backend glx"));
+
+        assert!(picom_config_has_blur("blur: {\n  method = \"dual_kawase\";\n  strength = 6;\n}"));
+        assert!(picom_config_has_blur("blur-background = true;"));
+        assert!(!picom_config_has_blur("# blur-method = \"dual_kawase\"\nblur-method = \"none\";"));
+        assert!(!picom_config_has_blur("blur-background-exclude = [ \"class_g = 'foo'\" ];"));
+    }
+
+    #[test]
+    fn detects_wayland_blur_compositors_and_override() {
+        assert!(wayland_compositor_supports_blur(Some("abc123"), None, "Hyprland"));
+        assert!(wayland_compositor_supports_blur(None, Some("/etc/wayfire.ini"), "wayfire"));
+        assert!(!wayland_compositor_supports_blur(None, None, "ubuntu:GNOME"));
+        assert!(!wayland_compositor_supports_blur(None, None, "XFCE"));
+        assert!(!wayland_compositor_supports_blur(None, None, "KDE"));
+
+        assert_eq!(parse_env_blur_override(Some("1")), Some(true));
+        assert_eq!(parse_env_blur_override(Some("false")), Some(false));
+        assert_eq!(parse_env_blur_override(None), None);
     }
 }

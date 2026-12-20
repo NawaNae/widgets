@@ -269,6 +269,9 @@
     void todayDayKey;
     return getSolarTermForDate(now);
   });
+  const shouldShowSolarTerm = $derived(
+    clock.showSolarTerm && (clock.showSolarTermPeriod || todaySolarTerm.isExactDay),
+  );
 
   const hoverFadePaused = $derived(
     !appearance.hoverFadeEnabled ||
@@ -382,7 +385,7 @@
       return { w: side, h: side };
     }
     if (clock.style === 'digital-electronic') {
-      const hasSubRow = clock.showDate || clock.showSolarTerm;
+      const hasSubRow = clock.showDate || shouldShowSolarTerm;
       const baseW = clock.showSeconds
         ? clock.showAmPm
           ? 344
@@ -396,7 +399,7 @@
     }
     // digital-minimal: scale comfortably with configured fontSize (compact balanced left AM/PM)
     const fs = clock.fontSize * appearance.fontScale;
-    const hasSubRow = Boolean(formattedDate) || clock.showSolarTerm;
+    const hasSubRow = Boolean(formattedDate) || shouldShowSolarTerm;
     const extraAmPm = showMinimalStandaloneAmPm ? 0.65 : 0;
     const lenFactor = Math.max(5.2, formattedTime.length * 0.62 + extraAmPm);
     const w = Math.min(740, Math.max(220, Math.round((fs * lenFactor + 44) * scale)));
@@ -443,6 +446,7 @@
       patch.fontSize !== undefined ||
       patch.showDate !== undefined ||
       patch.showSolarTerm !== undefined ||
+      patch.showSolarTermPeriod !== undefined ||
       patch.showSeconds !== undefined ||
       patch.showAmPm !== undefined ||
       patch.use24Hour !== undefined
@@ -1209,7 +1213,7 @@
             {now}
             showSeconds={clock.showSeconds}
             showDate={clock.showDate}
-            showSolarTerm={clock.showSolarTerm}
+            showSolarTerm={shouldShowSolarTerm}
             solarTerm={todaySolarTerm}
             showAmPm={clock.showAmPm}
             amPmStyle={clock.amPmStyle}
@@ -1228,7 +1232,7 @@
             {now}
             showSeconds={clock.showSeconds}
             showDate={clock.showDate}
-            showSolarTerm={clock.showSolarTerm}
+            showSolarTerm={shouldShowSolarTerm}
             solarTerm={todaySolarTerm}
             dateFormat={clock.dateFormat}
             ledColor={effectiveLedColor}
@@ -1249,14 +1253,14 @@
                 {formattedTime}
               </span>
             </div>
-            {#if formattedDate || clock.showSolarTerm}
+            {#if formattedDate || shouldShowSolarTerm}
               <div class="minimal-date-row">
                 {#if formattedDate}
                   <span class="minimal-date t-num" style={minimalDateStyle()}>
                     {formattedDate}
                   </span>
                 {/if}
-                {#if clock.showSolarTerm}
+                {#if shouldShowSolarTerm}
                   <span
                     class="minimal-solar-pill"
                     class:exact={todaySolarTerm.isExactDay}

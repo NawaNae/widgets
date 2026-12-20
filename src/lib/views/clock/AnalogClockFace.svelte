@@ -2,6 +2,7 @@
   import { getAmPmLabel } from '../../models/clock';
   import type { SolarTermInfo } from '../../models/solarTerms';
   import type { AmPmStyle, BackdropMode, ThemeId } from '../../models/settings';
+  import { parseHexToRgbTuple } from '../../models/appearance';
 
   interface Props {
     mode: 'analog-realistic' | 'analog-glass';
@@ -97,6 +98,10 @@
     backdropMode === 'transparent-glow' && !accentPrimary ? glowColor : 'var(--accent-primary)',
   );
   const effectiveGlowHex = $derived(accentPrimary || glowColor || '#60cdff');
+  const effectiveGlowRgb = $derived.by(() => {
+    const rgb = parseHexToRgbTuple(effectiveGlowHex) ?? [96, 205, 255];
+    return `${rgb[0]}, ${rgb[1]}, ${rgb[2]}`;
+  });
   const accentHand = $derived(
     isGlass
       ? primaryAccentCss
@@ -112,7 +117,7 @@
   class="analog-stage"
   class:glass-mode={isGlass}
   class:frameless={framelessGlass}
-  style="--clock-glow: {effectiveGlowHex}; --clock-glow-str: {glowStrength};"
+  style="--clock-glow: {effectiveGlowHex}; --clock-glow-rgb: {effectiveGlowRgb}; --clock-glow-str: {glowStrength};"
 >
   <svg
     class="clock-svg"
@@ -568,7 +573,7 @@
   }
 
   .glass-mode .clock-svg {
-    filter: drop-shadow(0 0 calc(12px * var(--clock-glow-str)) color-mix(in srgb, var(--clock-glow) 28%, transparent))
+    filter: drop-shadow(0 0 calc(12px * var(--clock-glow-str)) rgba(var(--clock-glow-rgb), 0.32))
       drop-shadow(0 6px 16px rgba(0, 0, 0, 0.32));
   }
 </style>

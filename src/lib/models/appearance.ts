@@ -92,6 +92,10 @@ export function pickContrastText(hex: string): string {
   return hexLuminance(hex) > 0.45 ? '#0b1420' : '#ffffff';
 }
 
+export function isGlassTheme(theme: string): boolean {
+  return theme === 'win11-acrylic' || theme === 'macos-vibrancy' || theme === 'win7-aero';
+}
+
 /**
  * Build the inline CSS variable string applied to `.widget-root` so Weather, Calendar,
  * Clock, and GlobalSettingsCenter share identical color-palette & glass-tint behavior.
@@ -113,18 +117,36 @@ export function buildAppearanceRootStyle(
   effectState: WindowEffectState,
   options?: { minGlassOpacity?: number; forceFontScale?: number },
 ): string {
-  const glassOp = Math.max(options?.minGlassOpacity ?? 0, appearance.glassOpacity);
+  const baseGlassOp = Math.max(options?.minGlassOpacity ?? 0, appearance.glassOpacity);
+  // On Linux compositors without native blur-behind (e.g., XFCE xfwm4, GNOME Mutter,
+  // WSLg Weston), Acrylic mode would otherwise degrade to low-contrast alpha transparency
+  // where stacked windows & desktop icons bleed through. Lift effective opacity into a crisp,
+  // high-legibility range while still respecting the user's opacity slider (and leaving
+  // explicit `pure-glass` mode untouched).
+  const needsClearAcrylicFallback =
+    effectState.supportsNativeBlur === false &&
+    appearance.backdropMode === 'acrylic' &&
+    isGlassTheme(appearance.theme);
+  const glassOp = needsClearAcrylicFallback
+    ? Math.min(0.96, Math.max(baseGlassOp, 0.78 + baseGlassOp * 0.18))
+    : baseGlassOp;
   const fontScale = options?.forceFontScale ?? appearance.fontScale;
+  const glowRgb = parseHexToRgbTuple(appearance.glowColor) ?? [96, 205, 255];
   const parts: string[] = [
     `--font-scale: ${fontScale}`,
-    `--glass-opacity: ${glassOp}`,
+    `--glass-opacity: ${glassOp.toFixed(3)}`,
     `--glow-color: ${appearance.glowColor}`,
+    `--glow-rgb: ${glowRgb[0]}, ${glowRgb[1]}, ${glowRgb[2]}`,
     `--glow-strength: ${appearance.glowStrength}`,
     `--hover-fade-opacity: ${appearance.hoverFadeOpacity}`,
   ];
 
   if (effectState.nativeCornerRadiusPx !== null) {
     parts.push(`--native-radius-shell: ${effectState.nativeCornerRadiusPx}px`);
+  }
+
+  if (needsClearAcrylicFallback && !appearance.glassBgColor) {
+    parts.push('--border-outer: rgba(255, 255, 255, 0.22)');
   }
 
   // Group 1: Custom frosted glass background tint
@@ -146,7 +168,9 @@ export function buildAppearanceRootStyle(
         parts.push('--surface-card: rgba(15, 23, 42, 0.065)');
         parts.push('--surface-hover: rgba(15, 23, 42, 0.11)');
         parts.push('--surface-pill: rgba(15, 23, 42, 0.08)');
-        parts.push('--border-outer: rgba(15, 23, 42, 0.16)');
+        parts.push(
+          `--border-outer: rgba(15, 23, 42, ${needsClearAcrylicFallback ? '0.24' : '0.16'})`,
+        );
         parts.push('--border-inner: rgba(15, 23, 42, 0.1)');
       } else if (lum <= 0.35 && themeIsLight) {
         parts.push('--text-primary: #f5f7fb');
@@ -155,8 +179,16 @@ export function buildAppearanceRootStyle(
         parts.push('--surface-card: rgba(255, 255, 255, 0.075)');
         parts.push('--surface-hover: rgba(255, 255, 255, 0.13)');
         parts.push('--surface-pill: rgba(255, 255, 255, 0.09)');
-        parts.push('--border-outer: rgba(255, 255, 255, 0.16)');
+        parts.push(
+          `--border-outer: rgba(255, 255, 255, ${needsClearAcrylicFallback ? '0.24' : '0.16'})`,
+        );
         parts.push('--border-inner: rgba(255, 255, 255, 0.09)');
+      } else if (needsClearAcrylicFallback) {
+        parts.push(
+          lum > 0.58
+            ? '--border-outer: rgba(15, 23, 42, 0.24)'
+            : '--border-outer: rgba(255, 255, 255, 0.22)',
+        );
       }
     }
   }
@@ -179,6 +211,7 @@ export function buildAppearanceRootStyle(
     if (rgb) {
       const [r, g, b] = rgb;
       parts.push(`--accent-secondary: ${appearance.accentSecondary}`);
+      parts.push(`--accent-secondary-rgb: ${r}, ${g}, ${b}`);
       parts.push(`--accent-secondary-soft: rgba(${r}, ${g}, ${b}, 0.18)`);
     }
   }

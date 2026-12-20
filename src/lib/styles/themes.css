@@ -45,9 +45,11 @@ body {
   --glass-blur: 22px;
   --glass-saturate: 165%;
   --glow-color: #60cdff;
+  --glow-rgb: 96, 205, 255;
   --glow-strength: 0.75;
   --hover-fade-opacity: 0.18;
   --accent-secondary: #a78bfa;
+  --accent-secondary-rgb: 167, 139, 250;
   --accent-secondary-soft: rgba(167, 139, 250, 0.18);
 
   --font-display: 'Segoe UI Variable Display', 'SF Pro Display', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei UI', system-ui, sans-serif;
@@ -76,8 +78,8 @@ body {
   --market-green-border: rgba(52, 211, 153, 0.36);
 
   --calendar-holiday: var(--accent-secondary);
-  --calendar-holiday-soft: color-mix(in srgb, var(--accent-secondary) 16%, transparent);
-  --calendar-holiday-border: color-mix(in srgb, var(--accent-secondary) 34%, transparent);
+  --calendar-holiday-soft: rgba(var(--accent-secondary-rgb), 0.16);
+  --calendar-holiday-border: rgba(var(--accent-secondary-rgb), 0.34);
   --calendar-makeup: #fbbf24;
   --calendar-makeup-soft: rgba(251, 191, 36, 0.16);
 
@@ -246,6 +248,7 @@ body {
   --accent-contrast: #ffffff;
   --accent-soft: rgba(24, 24, 27, 0.09);
   --accent-secondary: #0284c7;
+  --accent-secondary-rgb: 2, 132, 199;
   --accent-secondary-soft: rgba(2, 132, 199, 0.12);
 
   --status-rain: #0284c7;
@@ -315,6 +318,7 @@ body {
   --accent-contrast: #0c0d10;
   --accent-soft: rgba(255, 255, 255, 0.12);
   --accent-secondary: #93c5fd;
+  --accent-secondary-rgb: 147, 197, 253;
   --accent-secondary-soft: rgba(147, 197, 253, 0.16);
 
   --radius-shell-default: 14px;
@@ -330,19 +334,23 @@ body {
 
 /* ============================================================================
  * Universal Transparent + Ambient Glow Mode (shared by Weather / Calendar / Clock)
+ * Uses pure `rgba(var(--glow-rgb), ...)` + multi-layer `text-shadow` / `box-shadow`
+ * (avoiding `color-mix()` and full-container `filter: drop-shadow`) so older Linux
+ * WebKitGTK & ARM Mali/GLES compositors render crisp, artifact-free glow halos.
  * ============================================================================ */
 .widget-root.backdrop-transparent-glow {
   --surface-shell: transparent;
-  --surface-card: rgba(10, 14, 22, 0.16);
-  --surface-pill: rgba(255, 255, 255, 0.08);
-  --surface-hover: rgba(255, 255, 255, 0.14);
+  --surface-card: rgba(10, 14, 22, 0.24);
+  --surface-pill: rgba(255, 255, 255, 0.1);
+  --surface-hover: rgba(255, 255, 255, 0.16);
   --border-outer: transparent;
-  --border-inner: color-mix(in srgb, var(--glow-color) 24%, rgba(255, 255, 255, 0.12));
+  --border-inner: rgba(var(--glow-rgb), 0.32);
   --shell-shadow: none;
   --shell-sheen: none;
   --text-shadow-hero:
-    0 0 calc(14px * var(--glow-strength)) color-mix(in srgb, var(--glow-color) 75%, transparent),
-    0 1px 6px rgba(0, 0, 0, 0.65);
+    0 0 calc(6px * var(--glow-strength)) rgba(var(--glow-rgb), 0.72),
+    0 0 calc(16px * var(--glow-strength)) rgba(var(--glow-rgb), 0.48),
+    0 1px 6px rgba(0, 0, 0, 0.72);
 }
 
 .widget-root.backdrop-transparent-glow.theme-minimal-light {
@@ -351,7 +359,7 @@ body {
   --text-muted: rgba(226, 236, 250, 0.72);
   --accent-primary: var(--glow-color);
   --accent-contrast: #0b1220;
-  --accent-soft: color-mix(in srgb, var(--glow-color) 20%, transparent);
+  --accent-soft: rgba(var(--glow-rgb), 0.2);
 }
 
 .widget-root.backdrop-transparent-glow .widget-shell {
@@ -366,11 +374,15 @@ body {
 
 .widget-root.backdrop-transparent-glow .glow-scope {
   text-shadow:
-    0 0 calc(10px * var(--glow-strength)) color-mix(in srgb, var(--glow-color) 65%, transparent),
-    0 1px 4px rgba(0, 0, 0, 0.65);
-  filter: drop-shadow(
-    0 0 calc(8px * var(--glow-strength)) color-mix(in srgb, var(--glow-color) 38%, transparent)
-  );
+    0 0 calc(5px * var(--glow-strength)) rgba(var(--glow-rgb), 0.62),
+    0 0 calc(12px * var(--glow-strength)) rgba(var(--glow-rgb), 0.38),
+    0 1px 4px rgba(0, 0, 0, 0.72);
+}
+
+.widget-root.backdrop-transparent-glow .glow-scope .card-surface {
+  box-shadow:
+    0 0 calc(10px * var(--glow-strength)) rgba(var(--glow-rgb), 0.2),
+    0 2px 10px rgba(0, 0, 0, 0.28);
 }
 
 /* ============================================================================
@@ -407,7 +419,7 @@ body {
 /* Directly hovered window: fade shell & non-button surface while keeping [data-hover-keep] crisp */
 .widget-shell.hover-faded:not(.hover-faded-peer):not(.circular-frameless) {
   background: rgba(var(--glass-bg-rgb), calc(var(--glass-opacity) * var(--hover-fade-opacity))) !important;
-  border-color: color-mix(in srgb, var(--border-outer) calc(var(--hover-fade-opacity) * 100%), transparent) !important;
+  border-color: rgba(255, 255, 255, calc(0.16 * var(--hover-fade-opacity))) !important;
   box-shadow: none !important;
   backdrop-filter: none !important;
 }
@@ -419,12 +431,12 @@ body {
 
 .widget-shell.hover-faded:not(.hover-faded-peer) [data-hover-keep] {
   opacity: 1 !important;
-  background-color: color-mix(in srgb, var(--surface-elevated) 88%, transparent);
+  background-color: rgba(var(--glass-bg-rgb), 0.88);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
 }
 
 .widget-shell.hover-faded:not(.hover-faded-peer) .canvas-wrap[data-hover-keep] {
-  background-color: color-mix(in srgb, var(--surface-elevated) 58%, transparent);
+  background-color: rgba(var(--glass-bg-rgb), 0.58);
   border-radius: calc(var(--radius-card) - 2px);
   box-shadow: none;
 }
