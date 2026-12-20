@@ -204,6 +204,7 @@ export interface ClockWidgetConfig {
   showSeconds: boolean;
   showDate: boolean;
   showSolarTerm: boolean;
+  showSolarTermPeriod: boolean;
   smoothSweep: boolean;
   dialNumerals: 'arabic' | 'roman' | 'minimal';
   hideAnalogFrame: boolean;
@@ -339,6 +340,7 @@ export const DEFAULT_CLOCK_CONFIG: ClockWidgetConfig = {
   showSeconds: true,
   showDate: true,
   showSolarTerm: false,
+  showSolarTermPeriod: false,
   smoothSweep: true,
   dialNumerals: 'arabic',
   hideAnalogFrame: true,

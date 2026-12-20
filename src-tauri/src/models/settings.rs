@@ -446,6 +446,9 @@ pub struct ClockWidgetConfig {
     pub show_date: bool,
     /// Display today's traditional 24 solar term (二十四節氣) on digital and analog clocks.
     pub show_solar_term: bool,
+    /// When false (default), only display the solar term badge on the exact transition day.
+    /// When true, continuously display the active ~15-day solar term period.
+    pub show_solar_term_period: bool,
     pub smooth_sweep: bool,
     pub dial_numerals: String,
     /// Hide the rectangular outer card behind circular analog clocks (keeps circular frosted glass).
@@ -488,6 +491,7 @@ impl Default for ClockWidgetConfig {
             show_seconds: true,
             show_date: true,
             show_solar_term: false,
+            show_solar_term_period: false,
             smooth_sweep: true,
             dial_numerals: "arabic".to_string(),
             hide_analog_frame: true,
@@ -795,6 +799,7 @@ mod tests {
         assert!(cfg.clock.hide_analog_frame);
         assert!(!cfg.clock.use_custom_electronic_color);
         assert!(!cfg.clock.show_solar_term);
+        assert!(!cfg.clock.show_solar_term_period);
         assert!(!cfg.calendar.show_solar_terms);
         assert_eq!(cfg.global.hover_fade_scope, HoverFadeScope::Single);
     }

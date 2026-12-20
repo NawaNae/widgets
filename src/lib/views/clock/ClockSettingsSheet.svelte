@@ -267,8 +267,8 @@
 
         <label class="switch-row">
           <div class="row-copy">
-            <span class="row-title">顯示今日 24 節氣</span>
-            <span class="row-sub">電子／數字鐘顯示於日期旁，實體鐘置於 6 點鐘典雅節氣窗</span>
+            <span class="row-title">顯示 24 節氣</span>
+            <span class="row-sub">預設僅於節氣當日顯示；電子／數字鐘位於日期旁，實體鐘置於 6 點鐘窗</span>
           </div>
           <span class="ios-switch" class:on={clockConfig.showSolarTerm}>
             <input
@@ -279,6 +279,23 @@
             <span class="thumb"></span>
           </span>
         </label>
+
+        {#if clockConfig.showSolarTerm}
+          <label class="switch-row">
+            <div class="row-copy">
+              <span class="row-title">持續顯示目前節氣區間</span>
+              <span class="row-sub">開啟後非節氣日也會顯示所處節氣（約 15 天）；關閉則平常隱藏</span>
+            </div>
+            <span class="ios-switch" class:on={clockConfig.showSolarTermPeriod}>
+              <input
+                type="checkbox"
+                checked={clockConfig.showSolarTermPeriod}
+                onchange={(e) => onUpdateClock({ showSolarTermPeriod: e.currentTarget.checked })}
+              />
+              <span class="thumb"></span>
+            </span>
+          </label>
+        {/if}
       </div>
 
       <!-- Quick Scene Presets -->
