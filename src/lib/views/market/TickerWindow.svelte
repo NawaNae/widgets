@@ -37,6 +37,7 @@
     type WindowEffectState,
   } from '../../models/settings';
   import HoverDragButton from '../shared/HoverDragButton.svelte';
+  import AnimatedPrice from './AnimatedPrice.svelte';
   import StockChartCanvas from './StockChartCanvas.svelte';
 
   const params =
@@ -83,6 +84,7 @@
   );
 
   const displayName = $derived(bundle?.quote.name || initialName);
+  const isMarketOpen = $derived(bundle?.quote.marketState === 'REGULAR');
   const isPinnedToStartup = $derived(
     (market.pinnedTickers ?? []).some((p) => p.symbol.toUpperCase() === symbol.toUpperCase()),
   );
@@ -273,6 +275,9 @@
         {/if}
         <span class="tk-code t-num">{shortTickerCode(symbol)}</span>
         <span class="tk-name">{displayName}</span>
+        {#if isMarketOpen}
+          <span class="tk-live-dot" title="盤中交易中" aria-label="盤中交易中"></span>
+        {/if}
         {#if !compactMode}
           <span class="tk-region">{region}</span>
         {/if}
@@ -352,7 +357,15 @@
         <div class="quote-hero tone-{quoteTone}">
           <div class="price-group t-num">
             <span class="hero-price">
-              {formatQuotePrice(bundle.quote.price, bundle.quote.region, bundle.quote.isIndex)}
+              <AnimatedPrice
+                price={bundle.quote.price}
+                symbol={bundle.quote.symbol}
+                region={bundle.quote.region}
+                isIndex={bundle.quote.isIndex}
+                colorScheme={market.colorScheme}
+                marketState={bundle.quote.marketState}
+                enabled={market.priceChangeAnimation ?? true}
+              />
             </span>
             <span class="hero-chg">
               {formatSignedPoints(bundle.quote.change, bundle.quote.region, bundle.quote.isIndex)}
@@ -542,6 +555,7 @@
     font-size: var(--fs-sub);
     font-weight: 750;
     color: var(--accent-primary);
+    flex-shrink: 0;
   }
 
   .tk-name {
@@ -551,6 +565,80 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .tk-live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--status-good);
+    box-shadow: 0 0 7px var(--status-good);
+    animation: live-dot-pulse 2.2s ease-in-out infinite;
+  }
+
+  @keyframes live-dot-pulse {
+    0%,
+    100% {
+      opacity: 1;
+      box-shadow: 0 0 6px var(--status-good);
+    }
+    50% {
+      opacity: 0.48;
+      box-shadow: 0 0 2px var(--status-good);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .tk-live-dot {
+      animation: none;
+    }
+  }
+
+  .compact .tk-header {
+    gap: 0;
+  }
+
+  .compact .tk-title {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .compact .tk-title > .hover-reveal-controls {
+    flex: 0 0 auto;
+    max-width: 0;
+    overflow: hidden;
+    transition: opacity 170ms ease, max-width 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .compact.controls-visible .tk-title > .hover-reveal-controls,
+  .compact:hover .tk-title > .hover-reveal-controls,
+  .compact:has(:focus-visible) .tk-title > .hover-reveal-controls {
+    max-width: 30px;
+  }
+
+  .compact .tk-controls {
+    flex: 0 0 auto;
+    max-width: 0;
+    overflow: hidden;
+    margin-left: 0;
+    gap: 4px;
+    transition:
+      opacity 170ms ease,
+      max-width 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      margin-left 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .compact:not(.controls-visible):not(:hover):not(:has(:focus-visible)) .tk-controls {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .compact.controls-visible .tk-controls,
+  .compact:hover .tk-controls,
+  .compact:has(:focus-visible) .tk-controls {
+    max-width: 230px;
+    margin-left: 6px;
   }
 
   .tk-region {

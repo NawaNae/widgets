@@ -1,6 +1,5 @@
 <script lang="ts">
   import {
-    formatQuotePrice,
     formatSignedPercent,
     formatSignedPoints,
     getQuoteTone,
@@ -8,12 +7,14 @@
     type MarketColorScheme,
     type QuoteSnapshot,
   } from '../../models/market';
+  import AnimatedPrice from './AnimatedPrice.svelte';
 
   interface Props {
     quote: QuoteSnapshot;
     selected: boolean;
     colorScheme: MarketColorScheme;
     showPercentChange: boolean;
+    animatePrice?: boolean;
     compactRow?: boolean;
     onSelect: () => void;
     onPopout: () => void;
@@ -25,6 +26,7 @@
     selected,
     colorScheme,
     showPercentChange,
+    animatePrice = true,
     compactRow = false,
     onSelect,
     onPopout,
@@ -106,7 +108,15 @@
 
   <div class="wl-right">
     <span class="wl-price t-num">
-      {formatQuotePrice(quote.price, quote.region, quote.isIndex)}
+      <AnimatedPrice
+        price={quote.price}
+        symbol={quote.symbol}
+        region={quote.region}
+        isIndex={quote.isIndex}
+        {colorScheme}
+        marketState={quote.marketState}
+        enabled={animatePrice}
+      />
     </span>
     <button
       type="button"
