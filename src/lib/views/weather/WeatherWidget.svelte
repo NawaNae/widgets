@@ -520,7 +520,10 @@
             {#if activeTab === 'hourly'}
               <HourlyForecast hourly={bundle.hourly} showChart={weather.showHourlyChart} />
             {:else}
-              <DailyForecast daily={bundle.daily} />
+              <DailyForecast
+                daily={bundle.daily}
+                tempBarColorMode={weather.tempBarColorMode ?? 'temperature'}
+              />
             {/if}
           </div>
         {/if}

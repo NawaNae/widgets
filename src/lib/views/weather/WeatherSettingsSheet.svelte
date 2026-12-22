@@ -6,6 +6,7 @@
     type AppearanceOverrides,
     type GlobalSettings,
     type HoverFadeScope,
+    type TempBarColorMode,
     type WeatherMetricId,
     type WeatherWidgetConfig,
   } from '../../models/settings';
@@ -47,6 +48,15 @@
     { id: 'sunset', label: '日落' },
     { id: 'feelsLike', label: '體感溫度' },
   ];
+
+  const TEMP_BAR_COLOR_MODES: ReadonlyArray<{ id: TempBarColorMode; label: string }> = [
+    { id: 'temperature', label: '依溫度色階' },
+    { id: 'monochrome', label: '同色系漸層' },
+  ];
+
+  const activeTempBarColorMode = $derived(
+    weatherConfig.tempBarColorMode ?? 'temperature',
+  );
 
   const activeMetrics = $derived(
     weatherConfig.visibleMetrics ?? DEFAULT_VISIBLE_WEATHER_METRICS,
@@ -227,6 +237,27 @@
             <span class="thumb"></span>
           </span>
         </label>
+
+        <div class="metrics-picker-row">
+          <div class="row-copy">
+            <span class="row-title">7日溫度條配色</span>
+            <span class="row-sub">依絕對溫度固定色階（冷藍至酷熱紅），或改以主題同色系深淺漸層</span>
+          </div>
+          <div class="metric-chips">
+            {#each TEMP_BAR_COLOR_MODES as mode (mode.id)}
+              {@const on = activeTempBarColorMode === mode.id}
+              <button
+                type="button"
+                class="metric-chip"
+                class:on
+                aria-pressed={on}
+                onclick={() => onUpdateWeather({ tempBarColorMode: mode.id })}
+              >
+                {mode.label}
+              </button>
+            {/each}
+          </div>
+        </div>
 
         <label class="switch-row">
           <div class="row-copy">

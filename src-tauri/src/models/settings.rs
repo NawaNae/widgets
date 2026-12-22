@@ -283,6 +283,17 @@ pub fn default_visible_weather_metrics() -> Vec<String> {
     ]
 }
 
+/// Color mapping strategy for the 7-day forecast temperature range bars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum TempBarColorMode {
+    /// Fixed absolute temperature color scale (°C -> blue/cyan/green/yellow/orange/red).
+    #[default]
+    Temperature,
+    /// Monochrome gradient derived from the active theme accent color.
+    Monochrome,
+}
+
 /// Weather widget tool-specific configuration + independent appearance overrides.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -297,6 +308,7 @@ pub struct WeatherWidgetConfig {
     pub visible_metrics: Vec<String>,
     pub show_forecast: bool,
     pub show_hourly_chart: bool,
+    pub temp_bar_color_mode: TempBarColorMode,
     pub moenv_api_key: String,
     pub cwa_api_key: String,
     pub overrides: AppearanceOverrides,
@@ -313,6 +325,7 @@ impl Default for WeatherWidgetConfig {
             visible_metrics: default_visible_weather_metrics(),
             show_forecast: true,
             show_hourly_chart: false,
+            temp_bar_color_mode: TempBarColorMode::Temperature,
             moenv_api_key: String::new(),
             cwa_api_key: String::new(),
             overrides: AppearanceOverrides::default(),
@@ -796,6 +809,7 @@ mod tests {
             cfg.weather.visible_metrics,
             vec!["rain", "humidity", "wind", "uv"]
         );
+        assert_eq!(cfg.weather.temp_bar_color_mode, TempBarColorMode::Temperature);
         assert!(cfg.clock.hide_analog_frame);
         assert!(!cfg.clock.use_custom_electronic_color);
         assert!(!cfg.clock.show_solar_term);

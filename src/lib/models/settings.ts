@@ -142,6 +142,8 @@ export const DEFAULT_VISIBLE_WEATHER_METRICS: WeatherMetricId[] = [
   'uv',
 ];
 
+export type TempBarColorMode = 'temperature' | 'monochrome';
+
 export interface WeatherWidgetConfig {
   county: string;
   township: string;
@@ -151,6 +153,7 @@ export interface WeatherWidgetConfig {
   visibleMetrics: WeatherMetricId[];
   showForecast: boolean;
   showHourlyChart: boolean;
+  tempBarColorMode: TempBarColorMode;
   moenvApiKey: string;
   cwaApiKey: string;
   overrides: AppearanceOverrides;
@@ -313,6 +316,7 @@ export const DEFAULT_WEATHER_CONFIG: WeatherWidgetConfig = {
   visibleMetrics: [...DEFAULT_VISIBLE_WEATHER_METRICS],
   showForecast: true,
   showHourlyChart: false,
+  tempBarColorMode: 'temperature',
   moenvApiKey: '',
   cwaApiKey: '',
   overrides: { ...DEFAULT_OVERRIDES },
