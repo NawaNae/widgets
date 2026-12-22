@@ -84,6 +84,7 @@
   );
 
   const displayName = $derived(bundle?.quote.name || initialName);
+  const isMarketOpen = $derived(bundle?.quote.marketState === 'REGULAR');
   const isPinnedToStartup = $derived(
     (market.pinnedTickers ?? []).some((p) => p.symbol.toUpperCase() === symbol.toUpperCase()),
   );
@@ -274,6 +275,9 @@
         {/if}
         <span class="tk-code t-num">{shortTickerCode(symbol)}</span>
         <span class="tk-name">{displayName}</span>
+        {#if isMarketOpen}
+          <span class="tk-live-dot" title="盤中交易中" aria-label="盤中交易中"></span>
+        {/if}
         {#if !compactMode}
           <span class="tk-region">{region}</span>
         {/if}
@@ -561,6 +565,34 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .tk-live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--status-good);
+    box-shadow: 0 0 7px var(--status-good);
+    animation: live-dot-pulse 2.2s ease-in-out infinite;
+  }
+
+  @keyframes live-dot-pulse {
+    0%,
+    100% {
+      opacity: 1;
+      box-shadow: 0 0 6px var(--status-good);
+    }
+    50% {
+      opacity: 0.48;
+      box-shadow: 0 0 2px var(--status-good);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .tk-live-dot {
+      animation: none;
+    }
   }
 
   .compact .tk-header {

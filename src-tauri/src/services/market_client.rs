@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Datelike, FixedOffset, Local, Timelike, Utc, Weekday};
+use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, Timelike, Utc, Weekday};
 use reqwest::Client;
 use serde::Deserialize;
 use tokio::sync::RwLock;
@@ -139,7 +139,7 @@ pub fn infer_region_from_symbol(symbol: &str) -> (MarketRegion, bool) {
     }
 }
 
-/// Approximate Taiwan stock exchange regular hours: Mon-Fri 09:00..=13:35 UTC+8.
+/// Approximate Taiwan stock exchange regular hours: Mon-Fri 09:00..=13:30 UTC+8.
 pub fn is_tw_market_open_now() -> bool {
     let Some(tw_offset) = FixedOffset::east_opt(8 * 3600) else {
         return false;
@@ -149,20 +149,50 @@ pub fn is_tw_market_open_now() -> bool {
         return false;
     }
     let mins = now.hour() * 60 + now.minute();
-    (9 * 60..=13 * 60 + 35).contains(&mins)
+    (9 * 60..=13 * 60 + 30).contains(&mins)
 }
 
-/// Approximate US regular hours (UTC-5 standard / UTC-4 DST approximation: 13:30..21:00 UTC Mon-Fri).
-pub fn is_us_market_open_now() -> bool {
-    let Some(et_offset) = FixedOffset::west_opt(5 * 3600) else {
+/// Exact US Daylight Saving Time check (2nd Sunday in March 07:00 UTC .. 1st Sunday in November 06:00 UTC).
+fn is_us_eastern_dst(utc: DateTime<Utc>) -> bool {
+    let year = utc.year();
+    let Some(mar1) = NaiveDate::from_ymd_opt(year, 3, 1) else {
         return false;
     };
-    let now = Utc::now().with_timezone(&et_offset);
+    let Some(nov1) = NaiveDate::from_ymd_opt(year, 11, 1) else {
+        return false;
+    };
+    let mar_days_to_sun = (7 - mar1.weekday().num_days_from_sunday()) % 7;
+    let nov_days_to_sun = (7 - nov1.weekday().num_days_from_sunday()) % 7;
+    let Some(dst_start) = NaiveDate::from_ymd_opt(year, 3, 8 + mar_days_to_sun)
+        .and_then(|d| d.and_hms_opt(7, 0, 0))
+    else {
+        return false;
+    };
+    let Some(dst_end) = NaiveDate::from_ymd_opt(year, 11, 1 + nov_days_to_sun)
+        .and_then(|d| d.and_hms_opt(6, 0, 0))
+    else {
+        return false;
+    };
+    let naive = utc.naive_utc();
+    naive >= dst_start && naive < dst_end
+}
+
+/// Exact US regular trading hours (Mon-Fri 09:30..16:00 US Eastern Time, DST-aware).
+pub fn is_us_market_open_at(utc: DateTime<Utc>) -> bool {
+    let offset_hours = if is_us_eastern_dst(utc) { 4 } else { 5 };
+    let Some(et_offset) = FixedOffset::west_opt(offset_hours * 3600) else {
+        return false;
+    };
+    let now = utc.with_timezone(&et_offset);
     if matches!(now.weekday(), Weekday::Sat | Weekday::Sun) {
         return false;
     }
     let mins = now.hour() * 60 + now.minute();
-    (8 * 60 + 30..=16 * 60 + 15).contains(&mins)
+    (9 * 60 + 30..16 * 60).contains(&mins)
+}
+
+pub fn is_us_market_open_now() -> bool {
+    is_us_market_open_at(Utc::now())
 }
 
 #[derive(Debug, Deserialize)]
@@ -206,6 +236,18 @@ struct YahooChartMeta {
     regular_market_day_low: Option<f64>,
     regular_market_volume: Option<u64>,
     gmtoffset: Option<i32>,
+    current_trading_period: Option<YahooTradingPeriods>,
+}
+
+#[derive(Debug, Deserialize)]
+struct YahooTradingPeriods {
+    regular: Option<YahooTradingWindow>,
+}
+
+#[derive(Debug, Deserialize)]
+struct YahooTradingWindow {
+    start: Option<i64>,
+    end: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -430,11 +472,18 @@ fn parse_yahoo_chart_payload(
         }
     });
 
-    let is_open_now = match fallback_item.region {
-        MarketRegion::Tw => is_tw_market_open_now(),
-        MarketRegion::Us => is_us_market_open_now(),
-        MarketRegion::Index => false,
-    };
+    let now_ts = Utc::now().timestamp();
+    let is_open_now = meta
+        .current_trading_period
+        .as_ref()
+        .and_then(|tp| tp.regular.as_ref())
+        .and_then(|r| Some((r.start?, r.end?)))
+        .map(|(start, end)| now_ts >= start && now_ts < end)
+        .unwrap_or_else(|| match fallback_item.region {
+            MarketRegion::Tw => is_tw_market_open_now(),
+            MarketRegion::Us => is_us_market_open_now(),
+            MarketRegion::Index => false,
+        });
 
     let quote = QuoteSnapshot {
         symbol,
@@ -664,11 +713,32 @@ impl MarketClient {
             }
         }
 
+        let tw_quotes: Vec<&QuoteSnapshot> = idx_out
+            .iter()
+            .chain(wl_out.iter())
+            .filter(|q| q.region == MarketRegion::Tw && q.error.is_none())
+            .collect();
+        let us_quotes: Vec<&QuoteSnapshot> = idx_out
+            .iter()
+            .chain(wl_out.iter())
+            .filter(|q| q.region == MarketRegion::Us && q.error.is_none())
+            .collect();
+        let tw_market_open = if tw_quotes.is_empty() {
+            is_tw_market_open_now()
+        } else {
+            tw_quotes.iter().any(|q| q.market_state == "REGULAR")
+        };
+        let us_market_open = if us_quotes.is_empty() {
+            is_us_market_open_now()
+        } else {
+            us_quotes.iter().any(|q| q.market_state == "REGULAR")
+        };
+
         MarketOverviewBundle {
             indices: idx_out,
             watchlist: wl_out,
-            tw_market_open: is_tw_market_open_now(),
-            us_market_open: is_us_market_open_now(),
+            tw_market_open,
+            us_market_open,
             updated_at: Local::now().format("%H:%M:%S").to_string(),
         }
     }
@@ -982,5 +1052,36 @@ mod tests {
             parse_yahoo_chart_payload(sample, &item, ChartTimeframe::Mo1).expect("mo1");
         // Must NOT compute +3516% from chartPreviousClose=30
         assert!(monthly_q.change_percent.abs() < 1e-6);
+    }
+
+    #[test]
+    fn us_market_hours_respect_winter_est_and_summer_edt() {
+        // Winter (Dec 22, 2026 - EST UTC-5): 22:29 TW = 14:29 UTC = 09:29 EST -> CLOSED
+        let winter_before = NaiveDate::from_ymd_opt(2026, 12, 22)
+            .and_then(|d| d.and_hms_opt(14, 29, 0))
+            .expect("valid")
+            .and_utc();
+        assert!(!is_us_market_open_at(winter_before));
+
+        // Winter: 22:30 TW = 14:30 UTC = 09:30 EST -> OPEN
+        let winter_open = NaiveDate::from_ymd_opt(2026, 12, 22)
+            .and_then(|d| d.and_hms_opt(14, 30, 0))
+            .expect("valid")
+            .and_utc();
+        assert!(is_us_market_open_at(winter_open));
+
+        // Summer (Jul 15, 2026 - EDT UTC-4): 21:29 TW = 13:29 UTC = 09:29 EDT -> CLOSED
+        let summer_before = NaiveDate::from_ymd_opt(2026, 7, 15)
+            .and_then(|d| d.and_hms_opt(13, 29, 0))
+            .expect("valid")
+            .and_utc();
+        assert!(!is_us_market_open_at(summer_before));
+
+        // Summer: 21:30 TW = 13:30 UTC = 09:30 EDT -> OPEN
+        let summer_open = NaiveDate::from_ymd_opt(2026, 7, 15)
+            .and_then(|d| d.and_hms_opt(13, 30, 0))
+            .expect("valid")
+            .and_utc();
+        assert!(is_us_market_open_at(summer_open));
     }
 }
