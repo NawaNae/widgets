@@ -37,6 +37,7 @@
     type WindowEffectState,
   } from '../../models/settings';
   import HoverDragButton from '../shared/HoverDragButton.svelte';
+  import AnimatedPrice from './AnimatedPrice.svelte';
   import StockChartCanvas from './StockChartCanvas.svelte';
 
   const params =
@@ -352,7 +353,15 @@
         <div class="quote-hero tone-{quoteTone}">
           <div class="price-group t-num">
             <span class="hero-price">
-              {formatQuotePrice(bundle.quote.price, bundle.quote.region, bundle.quote.isIndex)}
+              <AnimatedPrice
+                price={bundle.quote.price}
+                symbol={bundle.quote.symbol}
+                region={bundle.quote.region}
+                isIndex={bundle.quote.isIndex}
+                colorScheme={market.colorScheme}
+                marketState={bundle.quote.marketState}
+                enabled={market.priceChangeAnimation ?? true}
+              />
             </span>
             <span class="hero-chg">
               {formatSignedPoints(bundle.quote.change, bundle.quote.region, bundle.quote.isIndex)}
@@ -542,6 +551,7 @@
     font-size: var(--fs-sub);
     font-weight: 750;
     color: var(--accent-primary);
+    flex-shrink: 0;
   }
 
   .tk-name {
@@ -551,6 +561,52 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .compact .tk-header {
+    gap: 0;
+  }
+
+  .compact .tk-title {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .compact .tk-title > .hover-reveal-controls {
+    flex: 0 0 auto;
+    max-width: 0;
+    overflow: hidden;
+    transition: opacity 170ms ease, max-width 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .compact.controls-visible .tk-title > .hover-reveal-controls,
+  .compact:hover .tk-title > .hover-reveal-controls,
+  .compact:has(:focus-visible) .tk-title > .hover-reveal-controls {
+    max-width: 30px;
+  }
+
+  .compact .tk-controls {
+    flex: 0 0 auto;
+    max-width: 0;
+    overflow: hidden;
+    margin-left: 0;
+    gap: 4px;
+    transition:
+      opacity 170ms ease,
+      max-width 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      margin-left 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .compact:not(.controls-visible):not(:hover):not(:has(:focus-visible)) .tk-controls {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .compact.controls-visible .tk-controls,
+  .compact:hover .tk-controls,
+  .compact:has(:focus-visible) .tk-controls {
+    max-width: 230px;
+    margin-left: 6px;
   }
 
   .tk-region {

@@ -25,7 +25,6 @@
   import {
     ALL_MA_PERIODS,
     TIMEFRAME_OPTIONS,
-    formatQuotePrice,
     formatSignedPercent,
     formatSignedPoints,
     formatVolumeCompact,
@@ -45,6 +44,7 @@
     type WindowEffectState,
   } from '../../models/settings';
   import HoverDragButton from '../shared/HoverDragButton.svelte';
+  import AnimatedPrice from './AnimatedPrice.svelte';
   import IndexStrip from './IndexStrip.svelte';
   import MarketSettingsSheet from './MarketSettingsSheet.svelte';
   import StockChartCanvas from './StockChartCanvas.svelte';
@@ -563,6 +563,7 @@
               indices={overview.indices}
               selectedSymbol={selectedQuote?.symbol ?? null}
               colorScheme={market.colorScheme}
+              animatePrice={market.priceChangeAnimation ?? true}
               onSelect={(q) => void selectTickerForChart(q)}
               onPopout={(q) => handlePopoutQuote(q)}
             />
@@ -579,7 +580,17 @@
                     <span class="focus-name">{selectedQuote.name}</span>
                   </div>
                   <div class="focus-price-row tone-{selTone} t-num">
-                    <span class="focus-price">{formatQuotePrice(selectedQuote.price, selectedQuote.region, selectedQuote.isIndex)}</span>
+                    <span class="focus-price">
+                      <AnimatedPrice
+                        price={selectedQuote.price}
+                        symbol={selectedQuote.symbol}
+                        region={selectedQuote.region}
+                        isIndex={selectedQuote.isIndex}
+                        colorScheme={market.colorScheme}
+                        marketState={selectedQuote.marketState}
+                        enabled={market.priceChangeAnimation ?? true}
+                      />
+                    </span>
                     <span class="focus-chg">
                       {formatSignedPoints(selectedQuote.change, selectedQuote.region, selectedQuote.isIndex)}
                       ({formatSignedPercent(selectedQuote.changePercent)})
@@ -724,6 +735,7 @@
                   selected={selectedQuote?.symbol === q.symbol}
                   colorScheme={market.colorScheme}
                   showPercentChange={market.showPercentChange}
+                  animatePrice={market.priceChangeAnimation ?? true}
                   compactRow={isWideDashboard}
                   onSelect={() => void selectTickerForChart(q)}
                   onPopout={() => handlePopoutQuote(q)}
@@ -751,7 +763,17 @@
                   {/if}
                 </div>
                 <div class="focus-price-row tone-{selTone} t-num">
-                  <span class="focus-price large">{formatQuotePrice(selectedQuote.price, selectedQuote.region, selectedQuote.isIndex)}</span>
+                  <span class="focus-price large">
+                    <AnimatedPrice
+                      price={selectedQuote.price}
+                      symbol={selectedQuote.symbol}
+                      region={selectedQuote.region}
+                      isIndex={selectedQuote.isIndex}
+                      colorScheme={market.colorScheme}
+                      marketState={selectedQuote.marketState}
+                      enabled={market.priceChangeAnimation ?? true}
+                    />
+                  </span>
                   <span class="focus-chg">
                     {formatSignedPoints(selectedQuote.change, selectedQuote.region, selectedQuote.isIndex)}
                     ({formatSignedPercent(selectedQuote.changePercent)})

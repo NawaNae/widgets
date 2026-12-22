@@ -987,7 +987,6 @@
               class="day-cell"
               class:outside={!cell.inMonth}
               class:holiday={cell.isHoliday}
-              class:named-holiday={cell.isHoliday && cell.badge !== '' && !cell.isSolarTag}
               class:makeup={cell.isMakeup}
               class:today={cell.isToday}
               class:selected={cell.iso === selectedIso}
@@ -1489,11 +1488,6 @@
     opacity: 0.28;
   }
 
-  .day-cell.outside.named-holiday {
-    background: color-mix(in srgb, var(--calendar-holiday) 7%, transparent);
-    border-color: transparent;
-  }
-
   .day-cell.outside.holiday .day-num,
   .day-cell.outside .day-tag {
     opacity: 0.78;
@@ -1502,11 +1496,6 @@
   .day-cell.holiday .day-num {
     color: var(--calendar-holiday);
     font-weight: 700;
-  }
-
-  .day-cell.named-holiday {
-    background: var(--calendar-holiday-soft);
-    border-color: var(--calendar-holiday-border);
   }
 
   .day-cell.makeup {

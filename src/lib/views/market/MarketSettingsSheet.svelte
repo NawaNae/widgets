@@ -300,6 +300,22 @@
           </span>
         </label>
 
+        <label class="switch-row">
+          <div class="row-copy">
+            <span class="row-title">盤中報價變動動畫</span>
+            <span class="row-sub">開盤期間價格跳動時顯示平滑滾動與漲跌色閃爍提示</span>
+          </div>
+          <span class="ios-switch" class:on={marketConfig.priceChangeAnimation ?? true}>
+            <input
+              type="checkbox"
+              checked={marketConfig.priceChangeAnimation ?? true}
+              onchange={(e) =>
+                onUpdateMarket({ priceChangeAnimation: e.currentTarget.checked })}
+            />
+            <span class="thumb"></span>
+          </span>
+        </label>
+
         <div class="seg-row">
           <div class="row-copy">
             <span class="row-title">盤中自動更新週期</span>

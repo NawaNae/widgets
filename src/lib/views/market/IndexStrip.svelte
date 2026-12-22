@@ -1,21 +1,29 @@
 <script lang="ts">
   import {
-    formatQuotePrice,
     formatSignedPercent,
     getQuoteTone,
     type MarketColorScheme,
     type QuoteSnapshot,
   } from '../../models/market';
+  import AnimatedPrice from './AnimatedPrice.svelte';
 
   interface Props {
     indices: QuoteSnapshot[];
     selectedSymbol: string | null;
     colorScheme: MarketColorScheme;
+    animatePrice?: boolean;
     onSelect: (q: QuoteSnapshot) => void;
     onPopout: (q: QuoteSnapshot) => void;
   }
 
-  let { indices, selectedSymbol, colorScheme, onSelect, onPopout }: Props = $props();
+  let {
+    indices,
+    selectedSymbol,
+    colorScheme,
+    animatePrice = true,
+    onSelect,
+    onPopout,
+  }: Props = $props();
 
   let scrollerEl = $state<HTMLDivElement | null>(null);
 
@@ -78,7 +86,15 @@
             {/if}
           </div>
           <div class="idx-price t-num">
-            {formatQuotePrice(q.price, q.region, true)}
+            <AnimatedPrice
+              price={q.price}
+              symbol={q.symbol}
+              region={q.region}
+              isIndex={true}
+              {colorScheme}
+              marketState={q.marketState}
+              enabled={animatePrice}
+            />
           </div>
           <div class="idx-chg t-num">
             <span>{q.change > 0 ? '▲' : q.change < 0 ? '▼' : '–'}</span>

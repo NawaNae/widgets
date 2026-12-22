@@ -176,6 +176,8 @@ pub struct MarketWidgetConfig {
     /// Whether detached single-ticker windows participate in hover-fade transparency & click-through.
     /// Defaults to `false` so popped-out ticker windows remain freely zoomable and draggable.
     pub ticker_window_hover_fade: bool,
+    /// Animate price changes (smooth number roll + directional tick flash) when the market is open.
+    pub price_change_animation: bool,
     /// Polling interval in seconds during active market hours (clamped 15..=300).
     pub refresh_seconds: u32,
     /// Detached single-ticker windows explicitly pinned by user to auto-reopen on launch.
@@ -198,6 +200,7 @@ impl Default for MarketWidgetConfig {
             show_percent_change: true,
             interactive_chart_in_hover_fade: true,
             ticker_window_hover_fade: false,
+            price_change_animation: true,
             refresh_seconds: 30,
             pinned_tickers: vec![],
             overrides: AppearanceOverrides::default(),
