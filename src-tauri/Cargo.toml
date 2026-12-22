@@ -1,6 +1,6 @@
 [package]
 name = "taiwan-weather-widget"
-version = "0.5.1"
+version = "0.5.2"
 description = "Lightweight cross-platform Taiwan township-level weather & AQI desktop widget"
 authors = ["TaiwanWeatherWidget"]
 edition = "2021"
