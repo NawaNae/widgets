@@ -565,6 +565,7 @@
       completed: false,
     };
     const t = Date.now();
+    nowMs = t;
     if (cur.running) {
       const rem = cur.endAtMs !== null ? Math.max(0, cur.endAtMs - t) : cur.remainingMs;
       timerRuntimes = {
@@ -587,6 +588,26 @@
     }
   }
 
+  function handleUpdateTimer(id: string, patch: { label: string; durationSecs: number }) {
+    const durSecs = Math.max(1, Math.round(patch.durationSecs));
+    const durMs = durSecs * 1000;
+    const nextTimers = (clock.timers ?? []).map((t) =>
+      t.id === id ? { ...t, label: patch.label, durationSecs: durSecs } : t,
+    );
+    nowMs = Date.now();
+    timerRuntimes = {
+      ...timerRuntimes,
+      [id]: {
+        running: false,
+        remainingMs: durMs,
+        endAtMs: null,
+        totalDurationMs: durMs,
+        completed: false,
+      },
+    };
+    void updateClockConfig({ timers: nextTimers });
+  }
+
   function handleAddMinuteTimer(id: string) {
     const def = (clock.timers ?? []).find((t) => t.id === id);
     if (!def) return;
@@ -598,9 +619,11 @@
       completed: false,
     };
     const addMs = 60_000;
+    const t = Date.now();
+    nowMs = t;
     if (cur.running && cur.endAtMs !== null) {
       const nextEnd = cur.endAtMs + addMs;
-      const nextRem = Math.max(0, nextEnd - Date.now());
+      const nextRem = Math.max(0, nextEnd - t);
       timerRuntimes = {
         ...timerRuntimes,
         [id]: {
@@ -731,6 +754,7 @@
     if (!def) return;
     const durMs = Math.max(1000, def.durationSecs * 1000);
     const t = Date.now();
+    nowMs = t;
     timerRuntimes = {
       ...timerRuntimes,
       [def.id]: {
@@ -1303,6 +1327,7 @@
             runtimes={timerRuntimes}
             {nowMs}
             onAdd={handleAddTimer}
+            onUpdate={handleUpdateTimer}
             onToggle={handleToggleTimer}
             onAddMinute={handleAddMinuteTimer}
             onReset={handleResetTimer}

@@ -43,8 +43,7 @@ struct ObsStation {
 }
 
 #[derive(Debug, Clone)]
-struct ParsedCapAlert {
-    id: String,
+struct CapInfoTier {
     event: String,
     headline: String,
     severity: String,
@@ -54,8 +53,16 @@ struct ParsedCapAlert {
     effective: String,
     expires: String,
     web_url: String,
-    source: String,
     areas: Vec<AlertAreaEntry>,
+}
+
+#[derive(Debug, Clone)]
+struct ParsedCapAlert {
+    id: String,
+    event: String,
+    headline: String,
+    source: String,
+    tiers: Vec<CapInfoTier>,
 }
 
 #[derive(Clone)]
@@ -387,27 +394,12 @@ impl CwaClient {
         let mut all_active = Vec::new();
 
         for raw in raw_alerts {
-            let reason = match_alert_to_location(&target, &raw.areas);
-            let area_names = summarize_area_names(&raw.areas);
-            let alert = WeatherAlert {
-                id: raw.id,
-                event: raw.event,
-                headline: raw.headline,
-                severity: raw.severity,
-                severity_label: raw.severity_label,
-                description: raw.description,
-                instruction: raw.instruction,
-                effective: raw.effective,
-                expires: raw.expires,
-                affected_areas: area_names,
-                matched_reason: reason.clone(),
-                web_url: raw.web_url,
-                source: raw.source,
-            };
-            if reason.is_some() {
-                matched.push(alert.clone());
+            if let Some(alert) = build_weather_alert_for_location(&raw, &target) {
+                if alert.matched_reason.is_some() {
+                    matched.push(alert.clone());
+                }
+                all_active.push(alert);
             }
-            all_active.push(alert);
         }
 
         Ok((matched, all_active))
@@ -896,6 +888,71 @@ fn parse_obs_stations(val: &Value, out: &mut Vec<ObsStation>) {
     }
 }
 
+#[derive(Default)]
+struct RawCapInfo {
+    language: String,
+    event: String,
+    headline: String,
+    severity: String,
+    severity_param: String,
+    description: String,
+    instruction: String,
+    effective: String,
+    expires: String,
+    web_url: String,
+    areas: Vec<AlertAreaEntry>,
+}
+
+fn severity_rank(tier: &str) -> u8 {
+    match tier {
+        "red" => 0,
+        "orange" => 1,
+        "yellow" => 2,
+        _ => 3,
+    }
+}
+
+fn build_weather_alert_for_location(
+    raw: &ParsedCapAlert,
+    target: &TargetLocation,
+) -> Option<WeatherAlert> {
+    let primary = raw.tiers.first()?;
+    let mut matched_tier: Option<(&CapInfoTier, String)> = None;
+    for tier in &raw.tiers {
+        if let Some(reason) = match_alert_to_location(target, &tier.areas) {
+            matched_tier = Some((tier, reason));
+            break;
+        }
+    }
+
+    let (chosen, matched_reason) = match matched_tier {
+        Some((tier, reason)) => (tier, Some(reason)),
+        None => (primary, None),
+    };
+
+    let all_areas: Vec<AlertAreaEntry> = raw
+        .tiers
+        .iter()
+        .flat_map(|t| t.areas.iter().cloned())
+        .collect();
+
+    Some(WeatherAlert {
+        id: raw.id.clone(),
+        event: chosen.event.clone(),
+        headline: chosen.headline.clone(),
+        severity: chosen.severity.clone(),
+        severity_label: chosen.severity_label.clone(),
+        description: chosen.description.clone(),
+        instruction: chosen.instruction.clone(),
+        effective: chosen.effective.clone(),
+        expires: chosen.expires.clone(),
+        affected_areas: summarize_area_names(&all_areas),
+        matched_reason,
+        web_url: chosen.web_url.clone(),
+        source: raw.source.clone(),
+    })
+}
+
 fn parse_cap_xml(xml: &str, now: DateTime<Utc>) -> Option<ParsedCapAlert> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
@@ -903,21 +960,11 @@ fn parse_cap_xml(xml: &str, now: DateTime<Utc>) -> Option<ParsedCapAlert> {
     let mut stack: Vec<String> = Vec::new();
     let mut id = String::new();
     let mut msg_type = String::new();
-    let mut event = String::new();
-    let mut headline = String::new();
-    let mut severity = String::new();
-    let mut severity_param = String::new();
-    let mut description = String::new();
-    let mut instruction = String::new();
-    let mut effective = String::new();
-    let mut expires = String::new();
-    let mut web_url = String::new();
 
-    let mut areas: Vec<AlertAreaEntry> = Vec::new();
+    let mut raw_infos: Vec<RawCapInfo> = Vec::new();
+    let mut cur_info: Option<RawCapInfo> = None;
     let mut cur_area: Option<AlertAreaEntry> = None;
     let mut cur_param_name = String::new();
-    let mut in_info = false;
-    let mut info_count = 0;
 
     let mut buf = Vec::new();
     loop {
@@ -925,14 +972,13 @@ fn parse_cap_xml(xml: &str, now: DateTime<Utc>) -> Option<ParsedCapAlert> {
             Ok(Event::Start(e)) => {
                 let tag = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
                 if tag == "info" {
-                    info_count += 1;
-                    in_info = info_count == 1;
-                } else if tag == "area" && in_info {
+                    cur_info = Some(RawCapInfo::default());
+                } else if tag == "area" && cur_info.is_some() {
                     cur_area = Some(AlertAreaEntry {
                         area_desc: String::new(),
                         geocodes: Vec::new(),
                     });
-                } else if tag == "parameter" && in_info {
+                } else if tag == "parameter" && cur_info.is_some() {
                     cur_param_name.clear();
                 }
                 stack.push(tag);
@@ -940,11 +986,13 @@ fn parse_cap_xml(xml: &str, now: DateTime<Utc>) -> Option<ParsedCapAlert> {
             Ok(Event::End(e)) => {
                 let tag = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
                 if tag == "area" {
-                    if let Some(a) = cur_area.take() {
-                        areas.push(a);
+                    if let (Some(info), Some(a)) = (&mut cur_info, cur_area.take()) {
+                        info.areas.push(a);
                     }
                 } else if tag == "info" {
-                    in_info = false;
+                    if let Some(info) = cur_info.take() {
+                        raw_infos.push(info);
+                    }
                 }
                 stack.pop();
             }
@@ -967,25 +1015,26 @@ fn parse_cap_xml(xml: &str, now: DateTime<Utc>) -> Option<ParsedCapAlert> {
                         "msgType" => msg_type = text,
                         _ => {}
                     }
-                } else if in_info {
+                } else if let Some(info) = &mut cur_info {
                     match (grand, parent) {
-                        ("info", "event") => event = text,
-                        ("info", "headline") => headline = text,
-                        ("info", "severity") => severity = text,
-                        ("info", "description") => description = text,
-                        ("info", "instruction") => instruction = text,
-                        ("info", "effective") => effective = text,
-                        ("info", "expires") => expires = text,
-                        ("info", "web") => web_url = text,
+                        ("info", "language") => info.language = text,
+                        ("info", "event") => info.event.push_str(&text),
+                        ("info", "headline") => info.headline.push_str(&text),
+                        ("info", "severity") => info.severity = text,
+                        ("info", "description") => info.description.push_str(&text),
+                        ("info", "instruction") => info.instruction.push_str(&text),
+                        ("info", "effective") => info.effective = text,
+                        ("info", "expires") => info.expires = text,
+                        ("info", "web") => info.web_url = text,
                         ("parameter", "valueName") => cur_param_name = text,
                         ("parameter", "value") => {
                             if cur_param_name == "severity_level" {
-                                severity_param = text;
+                                info.severity_param = text;
                             }
                         }
                         ("area", "areaDesc") => {
                             if let Some(a) = &mut cur_area {
-                                a.area_desc = text;
+                                a.area_desc.push_str(&text);
                             }
                         }
                         ("geocode", "value") => {
@@ -1007,39 +1056,72 @@ fn parse_cap_xml(xml: &str, now: DateTime<Utc>) -> Option<ParsedCapAlert> {
     if msg_type.eq_ignore_ascii_case("Cancel") {
         return None;
     }
-    if let Some(exp_dt) = parse_iso_dt(&expires) {
-        if exp_dt < now {
-            return None;
+
+    let has_zh = raw_infos
+        .iter()
+        .any(|i| i.language.is_empty() || i.language.to_ascii_lowercase().starts_with("zh"));
+
+    let mut tiers: Vec<CapInfoTier> = Vec::new();
+    for info in raw_infos {
+        if has_zh && !info.language.is_empty() && !info.language.to_ascii_lowercase().starts_with("zh")
+        {
+            continue;
         }
+        if let Some(exp_dt) = parse_iso_dt(&info.expires) {
+            if exp_dt < now {
+                continue;
+            }
+        }
+        if info.event.is_empty() && info.headline.is_empty() {
+            continue;
+        }
+
+        let (sev_tier, sev_label) = classify_severity(
+            &info.severity,
+            &info.severity_param,
+            &info.headline,
+            &info.event,
+        );
+        let final_url = if info.web_url.is_empty() {
+            "https://www.cwa.gov.tw/V8/C/P/Warning/FIFOWS.html".to_string()
+        } else {
+            info.web_url
+        };
+
+        tiers.push(CapInfoTier {
+            event: if info.event.is_empty() {
+                info.headline.clone()
+            } else {
+                info.event
+            },
+            headline: if info.headline.is_empty() {
+                "氣象警特報".to_string()
+            } else {
+                info.headline
+            },
+            severity: sev_tier,
+            severity_label: sev_label,
+            description: info.description,
+            instruction: info.instruction,
+            effective: format_alert_time(&info.effective),
+            expires: format_alert_time(&info.expires),
+            web_url: final_url,
+            areas: info.areas,
+        });
     }
-    if event.is_empty() && headline.is_empty() {
+
+    if tiers.is_empty() {
         return None;
     }
 
-    let (sev_tier, sev_label) = classify_severity(&severity, &severity_param, &headline, &event);
-    let final_url = if web_url.is_empty() {
-        "https://www.cwa.gov.tw/V8/C/P/Warning/FIFOWS.html".to_string()
-    } else {
-        web_url
-    };
+    tiers.sort_by_key(|t| severity_rank(&t.severity));
 
     Some(ParsedCapAlert {
         id,
-        event: if event.is_empty() { headline.clone() } else { event },
-        headline: if headline.is_empty() {
-            "氣象警特報".to_string()
-        } else {
-            headline
-        },
-        severity: sev_tier,
-        severity_label: sev_label,
-        description,
-        instruction,
-        effective: format_alert_time(&effective),
-        expires: format_alert_time(&expires),
-        web_url: final_url,
+        event: tiers[0].event.clone(),
+        headline: tiers[0].headline.clone(),
         source: "中央氣象署 CAP".to_string(),
-        areas,
+        tiers,
     })
 }
 
@@ -1118,16 +1200,20 @@ fn parse_w_c0033_002(val: &Value, now: DateTime<Utc>) -> Vec<ParsedCapAlert> {
         out.push(ParsedCapAlert {
             id: format!("{}-{}", id, phenomena),
             event: phenomena.to_string(),
-            headline,
-            severity: sev_tier,
-            severity_label: sev_label,
-            description: content.clone(),
-            instruction: String::new(),
-            effective: format_alert_time(start_str),
-            expires: format_alert_time(end_str),
-            web_url: "https://www.cwa.gov.tw/V8/C/P/Warning/FIFOWS.html".to_string(),
+            headline: headline.clone(),
             source: "中央氣象署 W-C0033".to_string(),
-            areas,
+            tiers: vec![CapInfoTier {
+                event: phenomena.to_string(),
+                headline,
+                severity: sev_tier,
+                severity_label: sev_label,
+                description: content.clone(),
+                instruction: String::new(),
+                effective: format_alert_time(start_str),
+                expires: format_alert_time(end_str),
+                web_url: "https://www.cwa.gov.tw/V8/C/P/Warning/FIFOWS.html".to_string(),
+                areas,
+            }],
         });
     }
     out
@@ -1350,5 +1436,96 @@ fn deg_from_wind_dir_text(dir: &str) -> Option<f64> {
         Some(270.0)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_cap_xml_matches_secondary_info_tiers_with_tier_severity() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>CWA-Weather_cold-surge_202612241539001</identifier>
+  <msgType>Alert</msgType>
+  <info>
+    <language>zh-TW</language>
+    <event>低溫</event>
+    <severity>Severe</severity>
+    <effective>2026-12-24T15:35:00+08:00</effective>
+    <expires>2026-12-27T00:00:00+08:00</expires>
+    <headline>低溫特報</headline>
+    <description>寒流南下</description>
+    <parameter><valueName>severity_level</valueName><value>低溫橙色燈號1</value></parameter>
+    <area><areaDesc>新竹縣關西鎮</areaDesc><geocode><valueName>Taiwan_Geocode_103</valueName><value>1000404</value></geocode></area>
+  </info>
+  <info>
+    <language>zh-TW</language>
+    <event>低溫</event>
+    <severity>Severe</severity>
+    <effective>2026-12-24T15:35:00+08:00</effective>
+    <expires>2026-12-27T00:00:00+08:00</expires>
+    <headline>低溫特報</headline>
+    <description>寒流南下</description>
+    <parameter><valueName>severity_level</valueName><value>低溫橙色燈號2</value></parameter>
+    <area><areaDesc>新竹市東區</areaDesc><geocode><valueName>Taiwan_Geocode_103</valueName><value>1001801</value></geocode></area>
+  </info>
+  <info>
+    <language>zh-TW</language>
+    <event>低溫</event>
+    <severity>Moderate</severity>
+    <effective>2026-12-24T15:35:00+08:00</effective>
+    <expires>2026-12-27T00:00:00+08:00</expires>
+    <headline>低溫特報</headline>
+    <description>寒流南下</description>
+    <parameter><valueName>severity_level</valueName><value>低溫黃色燈號</value></parameter>
+    <area><areaDesc>彰化縣彰化市</areaDesc><geocode><valueName>Taiwan_Geocode_103</valueName><value>1000701</value></geocode></area>
+  </info>
+  <info>
+    <language>en-US</language>
+    <event>Cold Surge</event>
+    <severity>Severe</severity>
+    <expires>2026-12-27T00:00:00+08:00</expires>
+    <headline>Cold Surge Advisory</headline>
+    <area><areaDesc>East District</areaDesc><geocode><valueName>Taiwan_Geocode_103</valueName><value>1001801</value></geocode></area>
+  </info>
+</alert>"#;
+
+        let now = parse_iso_dt("2026-12-24T22:00:00+08:00").expect("valid time");
+        let parsed = parse_cap_xml(xml, now).expect("should parse cap");
+        assert_eq!(parsed.tiers.len(), 3);
+
+        let hsinchu_east = TargetLocation {
+            county: "新竹市".to_string(),
+            township: "東區".to_string(),
+            geocode: "10018010".to_string(),
+        };
+        let alert_hc =
+            build_weather_alert_for_location(&parsed, &hsinchu_east).expect("alert exists");
+        assert!(alert_hc.matched_reason.is_some());
+        assert_eq!(alert_hc.severity, "orange");
+        assert_eq!(alert_hc.severity_label, "低溫橙色燈號2");
+        assert_eq!(alert_hc.affected_areas.len(), 3);
+
+        let changhua = TargetLocation {
+            county: "彰化縣".to_string(),
+            township: "彰化市".to_string(),
+            geocode: "10007010".to_string(),
+        };
+        let alert_ch = build_weather_alert_for_location(&parsed, &changhua).expect("alert exists");
+        assert!(alert_ch.matched_reason.is_some());
+        assert_eq!(alert_ch.severity, "yellow");
+        assert_eq!(alert_ch.severity_label, "低溫黃色燈號");
+
+        let kaohsiung = TargetLocation {
+            county: "高雄市".to_string(),
+            township: "前鎮區".to_string(),
+            geocode: "64009000".to_string(),
+        };
+        let alert_kh =
+            build_weather_alert_for_location(&parsed, &kaohsiung).expect("alert exists");
+        assert!(alert_kh.matched_reason.is_none());
+        assert_eq!(alert_kh.severity, "orange");
     }
 }
