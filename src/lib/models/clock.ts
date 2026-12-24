@@ -353,3 +353,57 @@ export function formatCountdownSecs(totalSecs: number): string {
   }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
+
+const MAX_COUNTDOWN_SECS = 99 * 3600 + 59 * 60 + 59;
+
+/**
+ * Parses quick countdown text input into total seconds:
+ * - "HH:MM:SS" or "MM:SS" (e.g. "1:30:00", "05:30", "0:45")
+ * - Unit shorthand (e.g. "1h30m", "5m30s", "45s", "1時30分", "2分30秒", "90秒")
+ * - Plain number treated as minutes (e.g. "5" -> 300s, "1.5" -> 90s)
+ */
+export function parseQuickCountdownInput(raw: string): number | null {
+  const text = raw.trim().replace(/：/g, ':').toLowerCase();
+  if (!text) return null;
+
+  // Colon format: MM:SS or HH:MM:SS
+  if (text.includes(':')) {
+    const parts = text.split(':').map((p) => p.trim());
+    if (parts.length < 2 || parts.length > 3 || parts.some((p) => !/^\d+$/.test(p))) {
+      return null;
+    }
+    const nums = parts.map((p) => parseInt(p, 10));
+    const total =
+      parts.length === 3 ? nums[0] * 3600 + nums[1] * 60 + nums[2] : nums[0] * 60 + nums[1];
+    return total > 0 ? Math.min(MAX_COUNTDOWN_SECS, total) : null;
+  }
+
+  // Plain number -> minutes (supports decimals like 1.5 -> 1m30s)
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    const secs = Math.round(parseFloat(text) * 60);
+    return secs > 0 ? Math.min(MAX_COUNTDOWN_SECS, secs) : null;
+  }
+
+  // Unit shorthand: e.g. 1h30m20s, 45s, 2分30秒, 1小時
+  const unitRe = /(\d+(?:\.\d+)?)\s*(hours?|hrs?|hr|h|小時|時|mins?|min|m|分鐘|分|secs?|sec|s|秒鐘|秒)/g;
+  let total = 0;
+  let consumed = '';
+  let match: RegExpExecArray | null;
+  while ((match = unitRe.exec(text)) !== null) {
+    const val = parseFloat(match[1]);
+    const unit = match[2];
+    if (unit.startsWith('h') || unit === '小時' || unit === '時') {
+      total += val * 3600;
+    } else if (unit.startsWith('m') || unit === '分鐘' || unit === '分') {
+      total += val * 60;
+    } else {
+      total += val;
+    }
+    consumed += match[0];
+  }
+  if (!consumed || consumed.replace(/\s+/g, '') !== text.replace(/\s+/g, '')) {
+    return null;
+  }
+  const rounded = Math.round(total);
+  return rounded > 0 ? Math.min(MAX_COUNTDOWN_SECS, rounded) : null;
+}

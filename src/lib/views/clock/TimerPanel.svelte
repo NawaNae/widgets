@@ -9,7 +9,8 @@
 </script>
 
 <script lang="ts">
-  import { formatCountdownSecs } from '../../models/clock';
+  import { tick } from 'svelte';
+  import { formatCountdownSecs, parseQuickCountdownInput } from '../../models/clock';
   import type { CountdownItem } from '../../models/settings';
 
   interface Props {
@@ -17,6 +18,7 @@
     runtimes: Record<string, TimerRuntime>;
     nowMs: number;
     onAdd: (item: { label: string; durationSecs: number }) => void;
+    onUpdate: (id: string, patch: { label: string; durationSecs: number }) => void;
     onToggle: (id: string) => void;
     onAddMinute: (id: string) => void;
     onReset: (id: string) => void;
@@ -28,6 +30,7 @@
     runtimes,
     nowMs,
     onAdd,
+    onUpdate,
     onToggle,
     onAddMinute,
     onReset,
@@ -50,6 +53,14 @@
   let draftSecs = $state(0);
   let draftLabel = $state('');
 
+  // Inline quick-edit state for an existing timer card
+  let editingId = $state<string | null>(null);
+  let editTimeText = $state('');
+  let editLabel = $state('');
+  let editInputEl = $state<HTMLInputElement | null>(null);
+
+  const editParsedSecs = $derived(parseQuickCountdownInput(editTimeText));
+
   const draftTotalSecs = $derived(
     Math.max(0, Math.floor(draftHours) * 3600 + Math.floor(draftMins) * 60 + Math.floor(draftSecs)),
   );
@@ -71,11 +82,49 @@
     formOpen = false;
   }
 
+  async function startInlineEdit(item: CountdownItem) {
+    editingId = item.id;
+    editTimeText = formatCountdownSecs(item.durationSecs);
+    editLabel = item.label;
+    await tick();
+    editInputEl?.focus();
+    editInputEl?.select();
+  }
+
+  function cancelInlineEdit() {
+    editingId = null;
+  }
+
+  function commitInlineEdit(item: CountdownItem) {
+    const secs = parseQuickCountdownInput(editTimeText);
+    if (!secs) return;
+    const label = editLabel.trim() || `倒數 ${formatCountdownSecs(secs)}`;
+    onUpdate(item.id, { label, durationSecs: secs });
+    editingId = null;
+  }
+
+  function applyInlinePreset(secs: number) {
+    editTimeText = formatCountdownSecs(secs);
+    editInputEl?.focus();
+    editInputEl?.select();
+  }
+
+  function handleInlineKeydown(e: KeyboardEvent, item: CountdownItem) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitInlineEdit(item);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelInlineEdit();
+    }
+  }
+
   function getRemainingMs(item: CountdownItem): number {
     const rt = runtimes[item.id];
     if (!rt) return item.durationSecs * 1000;
     if (rt.running && rt.endAtMs !== null) {
-      return Math.max(0, rt.endAtMs - nowMs);
+      return Math.max(0, Math.min(rt.totalDurationMs, rt.endAtMs - nowMs));
     }
     return Math.max(0, rt.remainingMs);
   }
@@ -197,49 +246,131 @@
         {@const pct = getProgressPct(item, remMs)}
         {@const completed = Boolean(rt?.completed) || remMs === 0}
 
-        <div class="timer-card card-surface" class:running class:completed>
+        {@const isEditing = editingId === item.id}
+
+        <div class="timer-card card-surface" class:running class:completed class:editing={isEditing}>
           <div class="timer-top">
             <div class="timer-title-wrap">
-              <span class="timer-label">{item.label}</span>
-              <span class="timer-orig t-num">預設 {formatCountdownSecs(item.durationSecs)}</span>
+              {#if isEditing}
+                <input
+                  type="text"
+                  class="inline-label-input"
+                  bind:value={editLabel}
+                  maxlength="28"
+                  placeholder="標籤"
+                  aria-label="編輯倒數標籤"
+                  onkeydown={(e) => handleInlineKeydown(e, item)}
+                />
+              {:else}
+                <span class="timer-label">{item.label}</span>
+                <span class="timer-orig t-num">預設 {formatCountdownSecs(item.durationSecs)}</span>
+              {/if}
             </div>
+            <div class="timer-top-actions">
+              {#if !isEditing}
+                <button
+                  type="button"
+                  class="mini-icon-btn"
+                  onclick={() => void startInlineEdit(item)}
+                  title="快速編輯時間與標籤"
+                  aria-label="編輯倒數"
+                >
+                  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M11.3 2.5a1.5 1.5 0 0 1 2.2 2.2L6 12.2l-3 .8.8-3 7.5-7.5Z" />
+                  </svg>
+                </button>
+              {/if}
+              <button
+                type="button"
+                class="mini-icon-btn danger"
+                onclick={() => onDelete(item.id)}
+                title="刪除倒數"
+                aria-label="刪除倒數"
+              >
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                  <path d="M3.5 4.5h9M6.2 4.5V3.3a.8.8 0 0 1 .8-.8h2a.8.8 0 0 1 .8.8v1.2M5 4.5l.6 8.2a.8.8 0 0 0 .8.8h3.2a.8.8 0 0 0 .8-.8l.6-8.2" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          {#if isEditing}
+            <div class="inline-edit-body">
+              <input
+                bind:this={editInputEl}
+                type="text"
+                class="inline-time-input t-num"
+                class:invalid={editParsedSecs === null}
+                bind:value={editTimeText}
+                placeholder="5 或 1:30 或 45s"
+                aria-label="快速輸入倒數時間"
+                onkeydown={(e) => handleInlineKeydown(e, item)}
+              />
+              <div class="inline-hint" class:invalid={editParsedSecs === null}>
+                {#if editParsedSecs !== null}
+                  <span>將設為 <strong class="t-num">{formatCountdownSecs(editParsedSecs)}</strong> · Enter 儲存</span>
+                {:else}
+                  <span>格式：5 (5分)、1:30、45s、1h20m</span>
+                {/if}
+              </div>
+              <div class="preset-chips">
+                {#each QUICK_PRESETS as p (p.secs)}
+                  <button
+                    type="button"
+                    class="preset-chip"
+                    class:active={editParsedSecs === p.secs}
+                    onclick={() => applyInlinePreset(p.secs)}
+                  >
+                    {p.label}
+                  </button>
+                {/each}
+              </div>
+              <div class="form-actions">
+                <button type="button" class="btn-ghost" onclick={cancelInlineEdit}>取消</button>
+                <button
+                  type="button"
+                  class="btn-primary"
+                  disabled={editParsedSecs === null}
+                  onclick={() => commitInlineEdit(item)}
+                >
+                  儲存
+                </button>
+              </div>
+            </div>
+          {:else}
             <button
               type="button"
-              class="mini-icon-btn danger"
-              onclick={() => onDelete(item.id)}
-              title="刪除倒數"
-              aria-label="刪除倒數"
+              class="timer-display t-num"
+              class:active={running}
+              class:done={completed}
+              onclick={() => void startInlineEdit(item)}
+              title="點擊數字快速編輯時間（支援 5、1:30、45s）"
+              aria-label="點擊快速編輯倒數時間"
             >
-              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-                <path d="M3.5 4.5h9M6.2 4.5V3.3a.8.8 0 0 1 .8-.8h2a.8.8 0 0 1 .8.8v1.2M5 4.5l.6 8.2a.8.8 0 0 0 .8.8h3.2a.8.8 0 0 0 .8-.8l.6-8.2" />
-              </svg>
+              {formatCountdownSecs(remMs / 1000)}
             </button>
-          </div>
 
-          <div class="timer-display t-num" class:active={running} class:done={completed}>
-            {formatCountdownSecs(remMs / 1000)}
-          </div>
+            <div class="progress-track" aria-hidden="true">
+              <div class="progress-fill" class:running style:width="{pct}%"></div>
+            </div>
 
-          <div class="progress-track" aria-hidden="true">
-            <div class="progress-fill" class:running style:width="{pct}%"></div>
-          </div>
-
-          <div class="timer-actions">
-            <button
-              type="button"
-              class="act-btn primary"
-              class:pause={running}
-              onclick={() => onToggle(item.id)}
-            >
-              {running ? '暫停' : completed ? '再計一次' : remMs < item.durationSecs * 1000 ? '繼續' : '開始'}
-            </button>
-            <button type="button" class="act-btn" onclick={() => onAddMinute(item.id)}>
-              +1分
-            </button>
-            <button type="button" class="act-btn" onclick={() => onReset(item.id)}>
-              重設
-            </button>
-          </div>
+            <div class="timer-actions">
+              <button
+                type="button"
+                class="act-btn primary"
+                class:pause={running}
+                onclick={() => onToggle(item.id)}
+              >
+                {running ? '暫停' : completed ? '再計一次' : remMs < item.durationSecs * 1000 ? '繼續' : '開始'}
+              </button>
+              <button type="button" class="act-btn" onclick={() => onAddMinute(item.id)}>
+                +1分
+              </button>
+              <button type="button" class="act-btn" onclick={() => onReset(item.id)}>
+                重設
+              </button>
+            </div>
+          {/if}
         </div>
       {/each}
     {/if}
@@ -478,6 +609,10 @@
     border-color: var(--alert-red-bd);
   }
 
+  .timer-card.editing {
+    border-color: color-mix(in srgb, var(--accent-primary) 70%, var(--border-inner));
+  }
+
   .timer-top {
     display: flex;
     align-items: center;
@@ -485,11 +620,71 @@
     gap: 6px;
   }
 
+  .timer-top-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
   .timer-title-wrap {
     display: flex;
     align-items: baseline;
     gap: 6px;
     min-width: 0;
+    flex: 1;
+  }
+
+  .inline-label-input {
+    width: 100%;
+    padding: 3px 7px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-outer);
+    background: var(--surface-pill);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    outline: none;
+  }
+
+  .inline-label-input:focus {
+    border-color: var(--accent-primary);
+  }
+
+  .inline-edit-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .inline-time-input {
+    width: 100%;
+    padding: 5px 8px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--accent-primary);
+    background: var(--surface-pill);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: calc(1.42rem * var(--font-scale));
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    text-align: center;
+    outline: none;
+  }
+
+  .inline-time-input.invalid {
+    border-color: var(--alert-red-bd);
+  }
+
+  .inline-hint {
+    font-size: var(--fs-micro);
+    color: var(--text-muted);
+    text-align: center;
+  }
+
+  .inline-hint.invalid {
+    color: var(--alert-red-fg);
   }
 
   .timer-label {
@@ -520,6 +715,12 @@
     cursor: pointer;
     padding: 0;
     flex-shrink: 0;
+    transition: background 120ms ease, color 120ms ease;
+  }
+
+  .mini-icon-btn:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
   }
 
   .mini-icon-btn.danger:hover {
@@ -528,6 +729,11 @@
   }
 
   .timer-display {
+    width: 100%;
+    border: none;
+    background: transparent;
+    padding: 2px 6px;
+    border-radius: var(--radius-pill);
     font-family: var(--font-mono);
     font-size: calc(1.68rem * var(--font-scale));
     font-weight: 600;
@@ -535,6 +741,12 @@
     line-height: 1.05;
     text-align: center;
     color: var(--text-primary);
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+
+  .timer-display:hover {
+    background: var(--surface-hover);
   }
 
   .timer-display.active {
